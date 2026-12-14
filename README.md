@@ -18,6 +18,8 @@ The first time you sign in on a browser that already has journal data saved, the
 
 ## Supabase setup
 
+This copy is wired to the Supabase project `tjtvgpamhlfgzjtxegny` (eu-west-1), where the migration below has already been applied.
+
 1. Run `supabase/migrations/20261214000000_ledger_fx_init.sql` in the project (SQL editor or `supabase db push`). It creates:
    - `fxj_journals`, `fxj_strategies`, `fxj_trades`, `fxj_review_notes`, `fxj_screenshots`
    - Row Level Security on every table: a signed-in user can only read and write their own rows
