@@ -2,4 +2,31 @@
 
 A single-page forex trading journal: log trades, tag strategies, write review notes, attach chart screenshots, import broker history (MT4/MT5/cTrader CSV or XLSX) and see dashboard statistics (win rate, profit factor, expectancy, R-multiples, drawdown, equity curve).
 
-Open `index.html` in a browser. No build step.
+Everything is in `index.html`. Open it in a browser or host it on any static host (GitHub Pages, Vercel, Netlify). No build step.
+
+## Where the data lives
+
+**Cloud (Supabase).** When `SUPABASE_URL` and `SUPABASE_KEY` are filled in near the top of the cloud-sync section of `index.html`, the journal asks you to sign in and then saves journals, trades, strategies and review notes to Supabase tables, and screenshots to a private Supabase Storage bucket. Changes are saved automatically a moment after you make them; the sidebar shows whether everything is saved. Open the journal on any device and sign in to see the same data.
+
+**This browser only.** With the two values left empty (or if you pick "Use offline on this device instead" on the sign-in screen) it works exactly like the original version and keeps everything in the browser's localStorage.
+
+Theme and sidebar preferences always stay in the browser.
+
+### Moving existing data into the cloud
+
+The first time you sign in on a browser that already has journal data saved, the journal shows what it found (journals, trades, strategies, notes, screenshots) and offers to copy it into your account. Nothing is deleted from the browser, and items already in the cloud are not duplicated. If you skip it, the sidebar keeps a "Copy data saved in this browser" link. "Export backup" still works in both modes and includes screenshots.
+
+## Supabase setup
+
+1. Run `supabase/migrations/20261214000000_ledger_fx_init.sql` in the project (SQL editor or `supabase db push`). It creates:
+   - `fxj_journals`, `fxj_strategies`, `fxj_trades`, `fxj_review_notes`, `fxj_screenshots`
+   - Row Level Security on every table: a signed-in user can only read and write their own rows
+   - a private `fxj-screenshots` bucket where each user can only touch files under their own folder
+2. In **Authentication → Users**, add your user with email and password (tick auto-confirm). The journal has no sign-up screen.
+3. In **Authentication → Sign In / Providers**, turn off "Allow new users to sign up" so nobody else can create an account with the public key.
+4. Put the project URL and its **publishable** (or legacy anon) key in `index.html`. Never put the `service_role` / secret key in this file.
+
+## Notes
+
+- Sync is "last save wins". If you edit on two devices at once, press **Refresh** in the sidebar before editing on the second one.
+- Screenshot links are signed and last a week; reload the page to renew them.

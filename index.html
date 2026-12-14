@@ -238,6 +238,17 @@ td.sym{font-weight:600;letter-spacing:.02em}
 body.pdf-export .sidebar,body.pdf-export .tabs,body.pdf-export .print-hide,body.pdf-export .link{display:none!important}
 body.pdf-export main{background:#fff}
 </style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.min.js"></script>
+<style>
+#authGate{position:fixed;inset:0;z-index:200;display:none;align-items:center;justify-content:center;background:var(--paper);padding:20px}
+#authGate form{width:100%;max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:28px}
+#authGate h1{font-family:'Fraunces',serif;font-size:26px;margin:0 0 4px;color:var(--gold)}
+#authGate p{color:var(--dim);font-size:13px;margin:0 0 18px}
+#authGate input{width:100%;box-sizing:border-box;padding:10px;margin:0 0 10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--text);font-size:14px}
+#authGate .btn{width:100%;margin-top:4px}
+#gateMsg{min-height:18px;color:var(--red,#C8394B);font-size:12.5px;margin-top:10px}
+#authGate .alt{display:block;text-align:center;margin-top:14px;font-size:12.5px;color:var(--dim);cursor:pointer;text-decoration:underline}
+</style>
 </head>
 <body>
 <div id="app">
@@ -276,6 +287,14 @@ body.pdf-export main{background:#fff}
 </div>
 <div id="lightbox" onclick="closeImage()"><img id="lightboxImg" alt=""></div>
 <div id="toast"></div>
+<div id="authGate"><form onsubmit="gateSignIn(event)" autocomplete="on">
+  <h1>Ledger FX</h1><p>Sign in to load your journal from the cloud.</p>
+  <input id="gateEmail" type="email" placeholder="Email" autocomplete="username">
+  <input id="gatePass" type="password" placeholder="Password" autocomplete="current-password">
+  <button class="btn primary" id="gateBtn" type="submit">Sign in</button>
+  <div id="gateMsg"></div>
+  <span class="alt" onclick="useLocalMode()">Use offline on this device instead</span>
+</form></div>
 <datalist id="pairList"></datalist>
 <script>
 /* =====================================================================
@@ -328,14 +347,14 @@ function warnQuota(){
   if(quotaWarned)return;quotaWarned=true;
   alert('Browser storage is full, so your latest change could NOT be saved.\n\nExport a backup now, then delete some screenshots (or old journals) to free space.');
 }
-function saveImages(){try{localStorage.setItem(IMG_KEY,JSON.stringify(images));}catch(e){warnQuota();}}
+function saveImages(){if(cloud.active){scheduleSync();return;}try{localStorage.setItem(IMG_KEY,JSON.stringify(images));}catch(e){warnQuota();}}
 function gcImages(){
   const used=new Set([...tradeImgs,...stratImgs]);
   Object.values(state.journals).forEach(j=>{j.trades.forEach(t=>(t.imgIds||[]).forEach(i=>used.add(i)));j.strategies.forEach(s=>(s.imgIds||[]).forEach(i=>used.add(i)));});
   let changed=false;Object.keys(images).forEach(id=>{if(!used.has(id)){delete images[id];changed=true;}});
   if(changed)saveImages();
 }
-function saveState(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){warnQuota();}}
+function saveState(){if(cloud.active){lsSet(ACTIVE_PREFIX+cloud.user.id,state.activeJournalId);scheduleSync();return;}try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){warnQuota();}}
 function persist(){gcImages();saveState();}
 function journal(){return state.journals[state.activeJournalId];}
 
@@ -475,9 +494,11 @@ function renderSidebar(){
     <div class="sb-field"><label>Account type</label><select onchange="updateJournal('type',this.value)">${['Live','Demo','Prop firm','Backtest'].map(t=>`<option ${j.type===t?'selected':''}>${t}</option>`).join('')}</select></div>
     <div class="sb-field"><label>Currency</label><input value="${esc(j.currency)}" maxlength="5" onchange="updateJournal('currency',this.value)"></div>
     <div class="sb-field"><label>Starting balance</label><input type="number" step="any" value="${j.startBalance}" onchange="updateJournal('startBalance',this.value)"><div class="sb-note">Used for return %, the equity curve and drawdown.</div></div>`;
+  if(cloud.active){renderSyncInfo();return;}
   const size=JSON.stringify(state).length+JSON.stringify(images).length;
   const pct=Math.min(100,size/5000000*100);const imgKb=Math.round(JSON.stringify(images).length/1024);
   $('storageInfo').innerHTML=`Storage used: ${pct.toFixed(1)}% of ~5 MB<div class="meter"><i style="width:${pct}%"></i></div>Screenshots: ${Object.keys(images).length} (${imgKb} KB)`;
+  renderSyncInfo();
 }
 function accountBalance(j){return j.startBalance+j.trades.reduce((s,t)=>s+t.pnl,0);}
 function renderTop(){
@@ -885,7 +906,7 @@ let importHeaders=[],importRows=null,importMap={},importDateBy='close';
 const IMPORT_FIELDS=[['symbol','Symbol'],['type','Type (buy / sell)'],['volume','Volume / lots'],['openTime','Open time'],['closeTime','Close time'],['openPrice','Open price'],['closePrice','Close price'],['sl','Stop loss'],['tp','Take profit'],['profit','Profit'],['commission','Commission (optional)'],['swap','Swap (optional)']];
 function loadScript(src){return new Promise((res,rej)=>{if(document.querySelector(`script[src="${src}"]`)){res();return;}const s=document.createElement('script');s.src=src;s.onload=()=>res();s.onerror=()=>rej(new Error('load failed'));document.head.appendChild(s);});}
 function importPanelHtml(){
-  return `<div class="form-card"><div class="sec-label">Import broker history</div><div class="section-sub">Upload closed trades exported from MetaTrader 4/5, cTrader or any CSV / XLSX with symbol, type, volume, prices and profit. Commission and swap are added into each trade's P&amp;L. Your file is read in this browser — nothing is uploaded anywhere.</div><input type="file" id="importFile" accept=".csv,.txt,.xlsx,.xls" onchange="handleImportFile(event)"><div id="importArea"></div></div>`;
+  return `<div class="form-card"><div class="sec-label">Import broker history</div><div class="section-sub">Upload closed trades exported from MetaTrader 4/5, cTrader or any CSV / XLSX with symbol, type, volume, prices and profit. Commission and swap are added into each trade's P&amp;L. Your file is read in this browser; only the trades you import are saved to your journal.</div><input type="file" id="importFile" accept=".csv,.txt,.xlsx,.xls" onchange="handleImportFile(event)"><div id="importArea"></div></div>`;
 }
 function splitLine(line,d){const out=[];let cur='',q=false;for(let i=0;i<line.length;i++){const c=line[i];if(q){if(c==='"'){if(line[i+1]==='"'){cur+='"';i++;}else q=false;}else cur+=c;}else{if(c==='"')q=true;else if(c===d){out.push(cur);cur='';}else cur+=c;}}out.push(cur);return out;}
 function parseDelimited(text){
@@ -995,8 +1016,20 @@ function cancelImport(){importRows=null;importHeaders=[];importMap={};const a=$(
 /* =====================================================================
    BACKUP, PDF, THEME, SIDEBAR
 ===================================================================== */
-function exportBackup(){
-  const blob=new Blob([JSON.stringify({app:'ledger-fx',version:1,exported:new Date().toISOString(),state,images})],{type:'application/json'});
+function blobToDataUrl(b){return new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(b);});}
+async function exportBackup(){
+  let imgs=images;
+  if(cloud.active){
+    toast('Preparing backup…');imgs={};
+    for(const id of Object.keys(images)){
+      const v=images[id];
+      try{
+        if(v.startsWith('data:'))imgs[id]=v;
+        else{const path=cloud.imgIds.get(id);const {data,error}=await cloud.sb.storage.from(BUCKET).download(path);if(error)throw error;imgs[id]=await blobToDataUrl(data);}
+      }catch(e){console.warn('Screenshot left out of backup',id,e);}
+    }
+  }
+  const blob=new Blob([JSON.stringify({app:'ledger-fx',version:1,exported:new Date().toISOString(),state,images:imgs})],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ledger-fx-backup-'+todayStr()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 function importBackup(evt){
@@ -1004,7 +1037,7 @@ function importBackup(evt){
   const fr=new FileReader();
   fr.onload=()=>{try{
     const d=JSON.parse(fr.result);if(!d.state||!d.state.journals)throw new Error('bad');
-    if(!confirm('Replace ALL current data in this browser with the backup?'))return;
+    if(!confirm(cloud.active?'Replace ALL journal data in your cloud account with the backup?':'Replace ALL current data in this browser with the backup?'))return;
     state=d.state;images=d.images||{};sanitize();resetTransient();calMonth='';logFilters=defaultFilters();expanded={};persist();renderAll();toast('Backup restored');
   }catch(e){alert('That does not look like a Ledger FX backup file.');}};
   fr.readAsText(file);
@@ -1086,7 +1119,252 @@ function init(){
   $('pairList').innerHTML=PAIRS.map(p=>`<option value="${p}">`).join('');
   renderAll();
 }
-init();
+/* =====================================================================
+   CLOUD SYNC (Supabase)
+   Fill in SUPABASE_URL and SUPABASE_KEY (the publishable / anon key, never
+   the service_role key). Leave them empty to keep the journal in this
+   browser only, exactly like the original version.
+===================================================================== */
+const SUPABASE_URL='';
+const SUPABASE_KEY='';
+const BUCKET='fxj-screenshots', MODE_KEY='fxj_mode', IMPORTED_PREFIX='fxj_cloud_imported_', ACTIVE_PREFIX='fxj_active_';
+const T_J='fxj_journals',T_S='fxj_strategies',T_T='fxj_trades',T_N='fxj_review_notes';
+const TRADE_FIELDS=['id','date','time','pair','dir','strategyId','session','grade','entry','sl','tp','exit','lots','pnl','pips','riskAmt','emotion','mistake','followedPlan','notes','link','imgIds','createdAt'];
+const cloud={sb:null,user:null,active:false,synced:{[T_J]:new Map(),[T_S]:new Map(),[T_T]:new Map(),[T_N]:new Map()},imgIds:new Map(),busy:false,again:false,timer:null,retry:null,status:'ok',err:''};
+
+function cloudConfigured(){return !!(SUPABASE_URL&&SUPABASE_KEY);}
+function numOrNull(v){return (typeof v==='number'&&isFinite(v))?v:null;}
+function dateOrNull(s){return /^\d{4}-\d{2}-\d{2}$/.test(s||'')?s:null;}
+function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+
+/* ---- row mapping: app objects <-> table rows ---- */
+function journalRow(j,i){return {id:j.id,user_id:cloud.user.id,name:j.name||'Journal',type:j.type||'Live',currency:j.currency||'USD',start_balance:numOrNull(j.startBalance)||0,demo:!!j.demo,sort_order:i};}
+function strategyRow(s,jid,i){return {id:s.id,user_id:cloud.user.id,journal_id:jid,name:s.name||'Strategy',timeframe:s.timeframe||'',description:s.desc||'',rules:(s.rules||[]).map(String),img_ids:(s.imgIds||[]).map(String),color:s.color||null,sort_order:i};}
+function tradeRow(t,jid){
+  const extra={};Object.keys(t).forEach(k=>{if(!TRADE_FIELDS.includes(k))extra[k]=t[k];});
+  return {id:t.id,user_id:cloud.user.id,journal_id:jid,trade_date:dateOrNull(t.date),trade_time:t.time||'',pair:t.pair||'',dir:t.dir==='short'?'short':'long',strategy_id:t.strategyId||null,
+    session:t.session||'',grade:t.grade||'',entry:numOrNull(t.entry),sl:numOrNull(t.sl),tp:numOrNull(t.tp),exit_price:numOrNull(t.exit),lots:numOrNull(t.lots),pnl:numOrNull(t.pnl)||0,
+    pips:numOrNull(t.pips),risk_amt:numOrNull(t.riskAmt),emotion:t.emotion||'',mistake:t.mistake||'',followed_plan:t.followedPlan||'',notes:t.notes||'',link:t.link||'',
+    img_ids:(t.imgIds||[]).map(String),extra,created_ms:numOrNull(t.createdAt)};
+}
+function noteRow(n,jid){return {id:n.id,user_id:cloud.user.id,journal_id:jid,note_date:dateOrNull(n.date),title:n.title||'',body:n.body||'',created_ms:numOrNull(n.createdAt)};}
+function rowToTrade(r){return Object.assign({},r.extra||{},{id:r.id,date:r.trade_date||'',time:r.trade_time||'',pair:r.pair,dir:r.dir,strategyId:r.strategy_id,session:r.session||'',grade:r.grade||'',
+  entry:r.entry,sl:r.sl,tp:r.tp,exit:r.exit_price,lots:r.lots,pnl:Number(r.pnl)||0,pips:r.pips,riskAmt:r.risk_amt,emotion:r.emotion||'',mistake:r.mistake||'',followedPlan:r.followed_plan||'',
+  notes:r.notes||'',link:r.link||'',imgIds:r.img_ids||[],createdAt:r.created_ms==null?0:Number(r.created_ms)});}
+function buildRows(){
+  const out={[T_J]:new Map(),[T_S]:new Map(),[T_T]:new Map(),[T_N]:new Map()};
+  Object.values(state.journals).forEach((j,i)=>{
+    out[T_J].set(j.id,journalRow(j,i));
+    j.strategies.forEach((s,k)=>out[T_S].set(s.id,strategyRow(s,j.id,k)));
+    j.trades.forEach(t=>out[T_T].set(t.id,tradeRow(t,j.id)));
+    j.notes.forEach(n=>out[T_N].set(n.id,noteRow(n,j.id)));
+  });
+  return out;
+}
+
+/* ---- loading ---- */
+async function fetchAll(table){
+  const all=[];for(let from=0;;from+=1000){
+    const {data,error}=await cloud.sb.from(table).select('*').order('id').range(from,from+999);
+    if(error)throw error;all.push(...data);if(data.length<1000)break;
+  }
+  return all;
+}
+async function loadCloud(){
+  const [js,ss,ts,ns,shots]=await Promise.all([fetchAll(T_J),fetchAll(T_S),fetchAll(T_T),fetchAll(T_N),fetchAll('fxj_screenshots')]);
+  const journals={};
+  js.sort((a,b)=>a.sort_order-b.sort_order).forEach(r=>{journals[r.id]={id:r.id,name:r.name,type:r.type,currency:r.currency,startBalance:Number(r.start_balance)||0,demo:r.demo,trades:[],strategies:[],notes:[]};});
+  ss.sort((a,b)=>a.sort_order-b.sort_order).forEach(r=>{const j=journals[r.journal_id];if(j)j.strategies.push({id:r.id,name:r.name,timeframe:r.timeframe||'',desc:r.description||'',rules:r.rules||[],imgIds:r.img_ids||[],color:r.color});});
+  ts.sort((a,b)=>(Number(a.created_ms)||0)-(Number(b.created_ms)||0)).forEach(r=>{const j=journals[r.journal_id];if(j)j.trades.push(rowToTrade(r));});
+  ns.forEach(r=>{const j=journals[r.journal_id];if(j)j.notes.push({id:r.id,date:r.note_date||'',title:r.title||'',body:r.body||'',createdAt:r.created_ms==null?0:Number(r.created_ms)});});
+  // screenshots: signed links for display; a placeholder keeps the id known even if signing fails
+  const imgs={};cloud.imgIds=new Map();
+  shots.forEach(s=>{cloud.imgIds.set(s.id,s.path);imgs[s.id]='cloud:'+s.path;});
+  for(let i=0;i<shots.length;i+=100){
+    const chunk=shots.slice(i,i+100);
+    const {data}=await cloud.sb.storage.from(BUCKET).createSignedUrls(chunk.map(s=>s.path),60*60*24*7);
+    (data||[]).forEach((d,k)=>{if(d&&d.signedUrl)imgs[chunk[k].id]=d.signedUrl;});
+  }
+  // remember exactly what the server holds, so later saves only send changes
+  Object.values(cloud.synced).forEach(m=>m.clear());
+  const fake={journals};const prev=state;state=fake;
+  const rows=buildRows();state=prev;
+  Object.keys(rows).forEach(t=>rows[t].forEach((r,id)=>cloud.synced[t].set(id,JSON.stringify(r))));
+  return {journals,images:imgs,empty:js.length===0};
+}
+
+/* ---- saving ---- */
+function scheduleSync(ms=600){if(!cloud.active)return;clearTimeout(cloud.timer);cloud.timer=setTimeout(syncNow,ms);setSync('pending');}
+function dataUrlToBlob(u){return fetch(u).then(r=>r.blob());}
+async function syncImages(){
+  for(const id of Object.keys(images)){
+    const v=images[id];
+    if(typeof v!=='string'||!v.startsWith('data:')||cloud.imgIds.has(id))continue;
+    const blob=await dataUrlToBlob(v),ext=blob.type==='image/png'?'png':(blob.type==='image/webp'?'webp':'jpg');
+    const path=`${cloud.user.id}/${id}.${ext}`;
+    const up=await cloud.sb.storage.from(BUCKET).upload(path,blob,{contentType:blob.type||'image/jpeg',upsert:true});
+    if(up.error)throw up.error;
+    const ins=await cloud.sb.from('fxj_screenshots').upsert({id,user_id:cloud.user.id,path});
+    if(ins.error)throw ins.error;
+    cloud.imgIds.set(id,path);
+  }
+  const gone=[...cloud.imgIds.keys()].filter(id=>!(id in images));
+  for(let i=0;i<gone.length;i+=100){
+    const ids=gone.slice(i,i+100),paths=ids.map(id=>cloud.imgIds.get(id));
+    const rm=await cloud.sb.storage.from(BUCKET).remove(paths);if(rm.error)throw rm.error;
+    const del=await cloud.sb.from('fxj_screenshots').delete().in('id',ids);if(del.error)throw del.error;
+    ids.forEach(id=>cloud.imgIds.delete(id));
+  }
+}
+async function syncNow(){
+  if(!cloud.active)return;
+  if(cloud.busy){cloud.again=true;return;}
+  clearTimeout(cloud.timer);clearTimeout(cloud.retry);
+  cloud.busy=true;cloud.again=false;setSync('saving');
+  try{
+    await syncImages();
+    const rows=buildRows();
+    for(const t of [T_J,T_S,T_T,T_N]){
+      const changed=[];rows[t].forEach((r,id)=>{const s=JSON.stringify(r);if(cloud.synced[t].get(id)!==s)changed.push([id,s,r]);});
+      for(let i=0;i<changed.length;i+=500){
+        const part=changed.slice(i,i+500);
+        const {error}=await cloud.sb.from(t).upsert(part.map(x=>x[2]));if(error)throw error;
+        part.forEach(([id,s])=>cloud.synced[t].set(id,s));
+      }
+    }
+    for(const t of [T_N,T_T,T_S,T_J]){
+      const gone=[...cloud.synced[t].keys()].filter(id=>!rows[t].has(id));
+      for(let i=0;i<gone.length;i+=200){
+        const part=gone.slice(i,i+200);
+        const {error}=await cloud.sb.from(t).delete().in('id',part);if(error)throw error;
+        part.forEach(id=>cloud.synced[t].delete(id));
+      }
+    }
+    setSync('ok');
+  }catch(e){
+    console.error('Cloud save failed',e);setSync('error',(e&&e.message)||String(e));
+    cloud.retry=setTimeout(syncNow,15000);
+  }finally{
+    cloud.busy=false;if(cloud.again)scheduleSync(200);
+  }
+}
+function setSync(s,err){cloud.status=s;cloud.err=err||'';renderSyncInfo();}
+function renderSyncInfo(){
+  const el=$('storageInfo');if(!el)return;
+  if(!cloud.active){
+    if(!cloudConfigured())return;
+    el.innerHTML=el.innerHTML.replace(/<div class="cloud-line">[\s\S]*$/,'')+`<div class="cloud-line" style="margin-top:6px">Saved in this browser only. <span class="link" onclick="leaveLocalMode()">Sign in to sync</span></div>`;
+    return;
+  }
+  const label={ok:'All changes saved to the cloud',pending:'Saving…',saving:'Saving…',error:'Could not save to the cloud, retrying'}[cloud.status];
+  const color=cloud.status==='error'?'var(--red,#C8394B)':'var(--dim)';
+  const local=localHasData()?`<br><span class="link" onclick="offerLocalImport(true)">Copy data saved in this browser</span>`:'';
+  el.innerHTML=`<div style="color:${color}">${esc(label)}${cloud.status==='error'&&cloud.err?`<br><span style="font-size:11px">${esc(cloud.err)}</span>`:''}</div>
+    <div style="margin-top:4px">Signed in as ${esc(cloud.user.email||'')}<br><span class="link" onclick="reloadFromCloud()">Refresh</span><span class="link" onclick="signOut()">Sign out</span>${local}</div>
+    <div style="margin-top:4px">Screenshots: ${Object.keys(images).length}</div>`;
+}
+window.addEventListener('beforeunload',e=>{if(cloud.active&&(cloud.busy||cloud.status==='pending'||cloud.status==='error')){e.preventDefault();e.returnValue='';}});
+
+/* ---- one-time copy of this browser's data into the cloud ---- */
+function readLocal(){
+  let st=null,im={};
+  try{const r=localStorage.getItem(KEY);if(r)st=JSON.parse(r);}catch(e){}
+  try{const r=localStorage.getItem(IMG_KEY);if(r)im=JSON.parse(r)||{};}catch(e){}
+  return st&&st.journals?{state:st,images:im}:null;
+}
+function localHasData(){
+  const l=readLocal();if(!l)return false;
+  return Object.values(l.state.journals).some(j=>(j.trades||[]).length||(j.strategies||[]).length||(j.notes||[]).length);
+}
+function localSummary(l){
+  let t=0,s=0,n=0;Object.values(l.state.journals).forEach(j=>{t+=(j.trades||[]).length;s+=(j.strategies||[]).length;n+=(j.notes||[]).length;});
+  return {journals:Object.keys(l.state.journals).length,trades:t,strategies:s,notes:n,images:Object.keys(l.images).length};
+}
+async function offerLocalImport(manual){
+  const l=readLocal();if(!l||!localHasData())return false;
+  const flag=IMPORTED_PREFIX+cloud.user.id;
+  if(!manual&&lsGet(flag))return false;
+  const c=localSummary(l);
+  const ok=confirm(`This browser has journal data saved from before cloud sync:\n\n${c.journals} journal(s), ${c.trades} trade(s), ${c.strategies} strateg${c.strategies===1?'y':'ies'}, ${c.notes} review note(s), ${c.images} screenshot(s).\n\nCopy it into your cloud account now? Nothing is deleted from this browser, and items already in the cloud are not duplicated.`);
+  if(!ok){lsSet(flag,'declined');renderSyncInfo();return false;}
+  let added=0;
+  Object.values(l.state.journals).forEach(j=>{
+    if(state.journals[j.id])return;
+    j.trades=j.trades||[];j.strategies=j.strategies||[];j.notes=j.notes||[];
+    state.journals[j.id]=j;added++;
+  });
+  Object.keys(l.images).forEach(id=>{if(!(id in images))images[id]=l.images[id];});
+  // drop an empty starter journal the cloud made before the copy
+  Object.values(state.journals).forEach(j=>{if(Object.keys(state.journals).length>1&&!l.state.journals[j.id]&&j.name==='Main Journal'&&!j.trades.length&&!j.strategies.length&&!j.notes.length)delete state.journals[j.id];});
+  sanitize();
+  if(l.state.activeJournalId&&state.journals[l.state.activeJournalId])state.activeJournalId=l.state.activeJournalId;
+  gcImages();renderAll();toast(`Copying ${added} journal(s) to the cloud…`);
+  await syncNow();
+  if(cloud.status==='ok'){lsSet(flag,'done');toast('Your journal is now saved in the cloud');}
+  else alert('Some data could not be copied yet. The journal keeps retrying while this page is open, and your data in this browser is untouched.');
+  renderSyncInfo();return true;
+}
+
+/* ---- sign in / out ---- */
+function showGate(msg){
+  $('authGate').style.display='flex';$('gateMsg').textContent=msg||'';
+  setTimeout(()=>{const e=$('gateEmail');if(e)e.focus();},50);
+}
+function hideGate(){$('authGate').style.display='none';}
+async function gateSignIn(ev){
+  ev.preventDefault();
+  const email=$('gateEmail').value.trim(),password=$('gatePass').value,btn=$('gateBtn');
+  if(!email||!password){$('gateMsg').textContent='Enter your email and password.';return;}
+  btn.disabled=true;btn.textContent='Signing in…';$('gateMsg').textContent='';
+  const {data,error}=await cloud.sb.auth.signInWithPassword({email,password});
+  btn.disabled=false;btn.textContent='Sign in';
+  if(error){$('gateMsg').textContent=error.message||'Sign-in failed.';return;}
+  $('gatePass').value='';
+  await enterCloud(data.user);
+}
+function useLocalMode(){lsSet(MODE_KEY,'local');hideGate();startLocal();}
+function leaveLocalMode(){try{localStorage.removeItem(MODE_KEY);}catch(e){}location.reload();}
+async function signOut(){
+  if(cloud.busy||cloud.status==='pending'){await syncNow();}
+  if(cloud.status==='error'&&!confirm('Some changes are not saved to the cloud yet. Sign out anyway?'))return;
+  await cloud.sb.auth.signOut();location.reload();
+}
+async function reloadFromCloud(){
+  if(cloud.status!=='ok'){await syncNow();if(cloud.status!=='ok'){alert('Unsaved changes could not be sent yet, so the refresh was skipped.');return;}}
+  try{await applyCloudData(await loadCloud());toast('Refreshed from the cloud');}catch(e){alert('Could not refresh: '+(e.message||e));}
+}
+async function applyCloudData(d){
+  state={activeJournalId:lsGet(ACTIVE_PREFIX+cloud.user.id)||'',journals:d.journals};images=d.images;
+  if(!Object.keys(state.journals).length){const j=newJournal('Main Journal');state.journals[j.id]=j;}
+  sanitize();resetTransient();renderAll();
+}
+async function enterCloud(user){
+  cloud.user=user;$('gateMsg').textContent='Loading your journal…';
+  let d;
+  try{d=await loadCloud();}
+  catch(e){console.error(e);cloud.user=null;showGate('Could not load your journal: '+(e.message||e));return;}
+  cloud.active=true;hideGate();
+  await applyCloudData(d);
+  await offerLocalImport(false);
+  scheduleSync(300);
+}
+function startLocal(){cloud.active=false;loadAll();renderAll();}
+async function boot(){
+  applyTheme();applySidebarPref();
+  $('pairList').innerHTML=PAIRS.map(p=>`<option value="${p}">`).join('');
+  if(!cloudConfigured()){startLocal();return;}
+  if(!window.supabase||!window.supabase.createClient){
+    startLocal();toast('Could not reach the cloud, so this session saves to this browser only');return;
+  }
+  cloud.sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
+  const {data}=await cloud.sb.auth.getSession();
+  if(data&&data.session&&data.session.user){await enterCloud(data.session.user);return;}
+  if(lsGet(MODE_KEY)==='local'){startLocal();return;}
+  state=defaultState();renderAll();showGate();
+}
+
+boot();
 </script>
 </body>
 </html>
