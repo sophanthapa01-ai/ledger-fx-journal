@@ -1466,7 +1466,8 @@ function analyzeTrades(j,trades,base){
   const MIN=Math.max(5,Math.round(st.n*0.05));
   // 1. edge
   const beWin=st.payoff?100/(1+st.payoff):null;
-  if(st.net>0&&st.pf>=1.5)F.push({sev:'good',w:st.net,title:`Positive edge: profit factor ${pfText(st.pf)}`,detail:`You made ${m(st.net)} over ${plural(st.n,'trade')}, ${m(st.expectancy)} per trade on average.`,fix:'Keep risk per trade the same and protect the process that produced this. Change one thing at a time.'});
+  if(st.n<10)F.push({sev:'info',w:0,title:`Only ${plural(st.n,'trade')} in this period`,detail:'That is too few to say whether you have an edge. Treat the numbers as a first look.',fix:'Log at least 30 trades, with stop loss, strategy and session filled in, before changing your approach.'});
+  else if(st.net>0&&st.pf>=1.5)F.push({sev:'good',w:st.net,title:`Positive edge: profit factor ${pfText(st.pf)}`,detail:`You made ${m(st.net)} over ${plural(st.n,'trade')}, ${m(st.expectancy)} per trade on average.`,fix:'Keep risk per trade the same and protect the process that produced this. Change one thing at a time.'});
   else if(st.net<=0)F.push({sev:'bad',w:Math.abs(st.net)+1e6,title:`No edge yet: ${m(st.net)} over ${plural(st.n,'trade')}`,detail:`Profit factor is ${pfText(st.pf)}. Each trade costs you ${M(st.expectancy)} on average${beWin!==null?`, and with your current win/loss sizes you need a ${fmt(beWin,0)}% win rate to break even (you have ${fmt(st.winRate,0)}%)`:''}.`,fix:'Cut size in half until the numbers below are fixed. Trade only your best strategy and pair until expectancy turns positive over at least 30 trades.'});
   else F.push({sev:'info',w:st.net,title:`Thin edge: profit factor ${pfText(st.pf)}`,detail:`Profitable (${m(st.net)}), but a few bad trades could wipe it out.`,fix:'Look at the losing groups below first: removing the worst one is usually the fastest way to widen the edge.'});
   // 2. win size vs loss size
@@ -1512,6 +1513,30 @@ function analyzeTrades(j,trades,base){
   const busy=Object.values(byDay).filter(d=>d.length>=4),calm=Object.values(byDay).filter(d=>d.length<4);
   if(busy.length>=2&&calm.length>=3){const bE=busy.flat().reduce((a,t)=>a+t.pnl,0)/busy.flat().length,cE=calm.flat().reduce((a,t)=>a+t.pnl,0)/calm.flat().length;
     if(bE<cE&&bE<0)F.push({sev:'bad',w:Math.abs(bE)*busy.flat().length,title:'Busy days lose money',detail:`On days with 4 or more trades you average ${m(bE)} per trade, against ${m(cE)} on quieter days.`,fix:MISTAKE_FIX['Overtraded']});}
+  // 6b. setup grade: are the weaker setups worth taking?
+  const gr=groupStats(trades.filter(t=>t.grade),t=>t.grade),gA=gr.filter(g=>g.key==='A+'||g.key==='A'),gC=gr.filter(g=>g.key==='B'||g.key==='C');
+  const sumN=a=>a.reduce((x,g)=>x+g.n,0),sumNet=a=>a.reduce((x,g)=>x+g.net,0);
+  if(sumN(gA)>=MIN&&sumN(gC)>=MIN){const ea=sumNet(gA)/sumN(gA),ec=sumNet(gC)/sumN(gC);
+    if(ec<0&&ea>ec)F.push({sev:'bad',w:Math.abs(sumNet(gC)),title:'B and C setups lose money',detail:`A+/A setups: ${m(ea)} per trade over ${sumN(gA)}. B/C setups: ${m(ec)} per trade over ${sumN(gC)}.`,fix:'Only take A+ and A setups for the next 30 trades. If a setup needs talking yourself into, it is not an A.'});}
+  // 6c. targets: planned reward-to-risk
+  const rrs=trades.map(plannedRR).filter(v=>v!==null&&isFinite(v));
+  if(rrs.length>=MIN){const avgRR=rrs.reduce((a,b)=>a+b,0)/rrs.length;
+    if(avgRR<1.3)F.push({sev:st.expectancy>0?'info':'bad',w:Math.abs(st.net)*.3,title:`Targets are close: planned reward is ${fmt(avgRR,2)}× the risk on average`,detail:`With targets this close you need a win rate above ${fmt(100/(1+avgRR),0)}% just to break even, before costs.`,fix:'Place targets at the next real level and skip trades that cannot offer at least 1.5× the stop distance.'});}
+  // 6d. position size consistency: one loss much bigger than normal
+  const losses=trades.filter(t=>t.pnl<0).map(t=>t.pnl);
+  if(losses.length>=MIN){const sortedL=[...losses].sort((a,b)=>a-b),med=sortedL[Math.floor(sortedL.length/2)],big=losses.filter(x=>x<med*2.5);
+    if(big.length){const c=big.reduce((a,b)=>a+b,0);F.push({sev:'bad',w:Math.abs(c)*.9,title:`${plural(big.length,'loss')} far bigger than usual`,detail:`A typical loss is ${M(med)}, but ${plural(big.length,'trade')} lost more than 2.5 times that, ${M(c)} in total.`,fix:MISTAKE_FIX['Oversized']});}}
+  // 6e. time of day
+  const hr=grp(t=>{const h=parseInt((t.time||'').slice(0,2),10);return isNaN(h)?'':(String(h).padStart(2,'0')+':00–'+String((h+1)%24).padStart(2,'0')+':00');},'hour',MIN),whr=worstOf(hr);
+  if(whr&&hr.length>2)F.push({sev:'bad',w:Math.abs(whr.net)*.6,title:`Worst hour: ${whr.key}`,detail:`${m(whr.net)} over ${plural(whr.n,'trade')} entered between ${whr.key.replace('–',' and ')}.`,fix:`Do not open new trades in the ${whr.key} hour for the next month, then compare.`});
+  // 6f. recent form vs earlier
+  if(st.n>=40){const srt=[...trades].sort(cmpTrade),k=Math.min(20,Math.floor(srt.length/2)),rec=srt.slice(-k),old=srt.slice(0,-k);
+    const er=rec.reduce((a,t)=>a+t.pnl,0)/rec.length,eo=old.reduce((a,t)=>a+t.pnl,0)/old.length;
+    if(er<eo&&er<0)F.push({sev:'bad',w:Math.abs(er)*k,title:`Recent form has dropped`,detail:`Your last ${k} trades average ${m(er)} each, against ${m(eo)} before that.`,fix:'Cut size in half and re-read your strategy rules. Compare your last 10 losers with your rules to find what changed.'});
+    else if(er>eo&&er>0&&eo<=0)F.push({sev:'good',w:er*k*.3,title:'Recent form is improving',detail:`Your last ${k} trades average ${m(er)} each, against ${m(eo)} before that.`,fix:'Write down what you changed so you can keep doing it.'});}
+  // 6g. reliance on a few big days
+  const dayNet=Object.entries(byDay).map(([d,a])=>[d,a.reduce((x,t)=>x+t.pnl,0)]).sort((a,b)=>b[1]-a[1]);
+  if(st.net>0&&dayNet.length>=10&&dayNet[0][1]>st.net*0.5)F.push({sev:'info',w:dayNet[0][1]*.2,title:`One day made ${fmt(dayNet[0][1]/st.net*100,0)}% of your profit`,detail:`${dayNet[0][0]} brought in ${m(dayNet[0][1])} of the ${m(st.net)} total.`,fix:'Judge your edge without that day too. If the rest is flat, work on the everyday trades before sizing up.'});
   // 7. data quality
   const noR=trades.filter(t=>rMultiple(t)===null).length,noS=trades.filter(t=>!t.strategyId).length;
   if(noR/st.n>0.3)F.push({sev:'info',w:0,title:`${fmt(noR/st.n*100,0)}% of trades have no stop or risk recorded`,detail:'Without them the report cannot measure R-multiples or check if stops were respected.',fix:'Fill in the stop loss (or the amount risked) on every trade. Imported trades can be edited in the trade log.'});
