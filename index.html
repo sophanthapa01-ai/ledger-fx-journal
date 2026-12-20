@@ -293,7 +293,6 @@ body.pdf-export main{background:#fff}
   <input id="gatePass" type="password" placeholder="Password" autocomplete="current-password">
   <button class="btn primary" id="gateBtn" type="submit">Sign in</button>
   <div id="gateMsg"></div>
-  <span class="alt" onclick="useLocalMode()">Use offline on this device instead</span>
 </form></div>
 <datalist id="pairList"></datalist>
 <script>
@@ -1353,14 +1352,15 @@ function startLocal(){cloud.active=false;loadAll();renderAll();}
 async function boot(){
   applyTheme();applySidebarPref();
   $('pairList').innerHTML=PAIRS.map(p=>`<option value="${p}">`).join('');
-  if(!cloudConfigured()){startLocal();return;}
-  if(!window.supabase||!window.supabase.createClient){
-    startLocal();toast('Could not reach the cloud, so this session saves to this browser only');return;
+  // Cloud only: the journal never falls back to saving in this browser.
+  if(!cloudConfigured()||!window.supabase||!window.supabase.createClient){
+    state=defaultState();renderAll();showGate('Could not reach the cloud. Check your connection and reload the page.');
+    $('gateBtn').disabled=true;return;
   }
   cloud.sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
   const {data}=await cloud.sb.auth.getSession();
   if(data&&data.session&&data.session.user){await enterCloud(data.session.user);return;}
-  if(lsGet(MODE_KEY)==='local'){startLocal();return;}
+  try{localStorage.removeItem(MODE_KEY);}catch(e){}
   state=defaultState();renderAll();showGate();
 }
 
