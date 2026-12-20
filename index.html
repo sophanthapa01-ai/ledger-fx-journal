@@ -48,7 +48,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 /* ---------- layout ---------- */
 #app{display:flex;min-height:100vh;min-height:100dvh}
 .sidebar{width:var(--sbw);flex:none;background:var(--sidebar);border-right:1px solid var(--border);height:100vh;height:100dvh;position:sticky;top:0;display:flex;flex-direction:column;transition:margin-left .22s ease,transform .22s ease;z-index:60}
-#app.collapsed .sidebar{margin-left:calc(-1 * var(--sbw))}
+#app.collapsed .sidebar{margin-left:calc(-1 * var(--sbw));visibility:hidden;transition:margin-left .22s ease,visibility 0s .22s}
 .sb-head{display:flex;align-items:center;gap:10px;padding:14px 14px 10px}
 .logo{width:32px;height:32px;border-radius:8px;background:var(--primary);color:var(--primary-foreground);display:grid;place-items:center;flex:none}
 .logo svg{width:18px;height:18px}
@@ -70,7 +70,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .row-item.active .dot{background:var(--foreground);opacity:1}
 .row-item .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row-item .icons{display:flex;gap:2px;opacity:0;transition:opacity .12s}
-.row-item:hover .icons,.row-item.active .icons{opacity:1}
+.row-item:hover .icons,.row-item.active .icons,.row-item:focus-within .icons{opacity:1}
+@media(hover:none){.row-item .icons{opacity:1}.row-item .icons button{width:32px;height:32px}.btn.xs{height:32px;padding:0 10px}}
 .row-item .icons button{border:0;background:transparent;padding:3px;border-radius:4px;cursor:pointer;color:var(--muted-foreground);display:grid;place-items:center}
 .row-item .icons button:hover{color:var(--foreground);background:var(--muted)}
 .row-item .icons svg{width:13px;height:13px}
@@ -338,8 +339,8 @@ details.import .card-b{padding-top:0}
 @media(max-width:1180px){.kpis{grid-template-columns:repeat(2,1fr)}.grid3{grid-template-columns:1fr 1fr}.grid3>:last-child{grid-column:1/-1}.form-grid,.form-grid.g5,.import-map{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:980px){.grid2,.grid3{grid-template-columns:1fr}.grid3>:last-child{grid-column:auto}.detail-grid{grid-template-columns:1fr}}
 @media(max-width:860px){
-  .sidebar{position:fixed;left:0;top:0;bottom:0;transform:translateX(-100%);margin-left:0!important;box-shadow:0 0 40px rgba(0,0,0,.25);width:min(var(--sbw),86vw)}
-  #app.sb-open .sidebar{transform:none}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;transform:translateX(-100%);margin-left:0!important;width:min(var(--sbw),86vw);visibility:hidden;transition:transform .22s ease,visibility 0s .22s}
+  #app.sb-open .sidebar{transform:none;box-shadow:0 0 40px rgba(0,0,0,.25);visibility:visible;transition:transform .22s ease}
   .sb-overlay{display:block;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:55;opacity:0;pointer-events:none;transition:opacity .2s}
   #app.sb-open .sb-overlay{opacity:1;pointer-events:auto}
   .sidebar .sb-close{display:inline-flex}
@@ -633,6 +634,7 @@ body.dark #reportView{background:#18181b}
           <div class="field"><label for="newPass2">Repeat new password</label><input id="newPass2" type="password" autocomplete="new-password" minlength="8" required></div>
           <button class="btn primary full" id="newPassBtn" type="submit">Save new password</button>
           <div id="newPassMsg" class="msg" role="alert"></div>
+          <p class="auth-note"><button type="button" class="linkbtn" onclick="cancelRecovery()">Cancel and sign out</button></p>
         </form>
       </div>
     </section>
@@ -984,7 +986,7 @@ function setRange(v){dashRange=v;renderContent();}
 function metric(l,v,s,c){return `<div class="metric"><div class="ml">${l}</div><div class="mv ${c||''}">${v}</div>${s?`<div class="ms">${s}</div>`:''}</div>`;}
 function drill(el){
   const f=el.dataset.f,v=el.dataset.v;if(!f)return;
-  logFilters=defaultFilters();
+  logFilters=defaultFilters();logFilters.from=rangeStart(dashRange);
   if(f==='strategy'){const s=journal().strategies.find(x=>x.name===v);logFilters.strategy=s?s.id:'__none';}
   else logFilters[f]=v;
   activeTab='log';renderAll();window.scrollTo({top:0});
@@ -1014,7 +1016,7 @@ function renderDashboard(){
       <section class="card kpi"><div class="kl">Profit factor ${icon('scale')}</div><div class="kv">${pfText(st.pf)}</div><div class="ks">Expectancy <span class="${cls(st.expectancy)}">${money(st.expectancy,cur,true)}</span>${st.avgR===null?'':' · '+fmt(st.avgR,2)+'R'}</div></section>
       <section class="card kpi"><div class="kl">Max drawdown ${icon('dd')}</div><div class="kv ${st.maxDD>0?'neg':''}">${money(-st.maxDD,cur)}</div><div class="ks">${fmt(st.maxDDPct,1)}% from peak</div></section>
     </div>
-    ${(()=>{const an=analyzeTrades(j,trades,base),top=an.findings.slice(0,3);return top.length?card('What to fix next',`${an.findings.filter(f=>f.sev==='bad').length} problem${an.findings.filter(f=>f.sev==='bad').length===1?'':'s'} found in this period, most expensive first.`,`<div class="ins-list">${top.map(findingHtml).join('')}</div>`,`<button class="btn small print-hide" onclick="openReport()">${icon('review')}Full report</button>`):'';})()}
+    ${(()=>{const an=analyzeTrades(j,trades,base),top=an.findings.slice(0,3);return top.length?card('What to fix next',(()=>{const nb=an.findings.filter(f=>f.sev==='bad').length;return nb?`${plural(nb,'problem')} found in this period, most expensive first.`:'No costly problems found in this period.';})(),`<div class="ins-list">${top.map(findingHtml).join('')}</div>`,`<button class="btn small print-hide" onclick="openReport()">${icon('review')}Full report</button>`):'';})()}
     ${card('Equity curve','Hover or tap the chart to inspect any trade.',`<div class="chart" id="eqChart"></div>`,`<div class="seg print-hide" id="eqSeg"><button type="button" data-m="balance" class="${eqMode==='balance'?'on':''}" onclick="setEqMode('balance')">Balance</button><button type="button" data-m="pnl" class="${eqMode==='pnl'?'on':''}" onclick="setEqMode('pnl')">Per trade</button></div>`)}
     <div class="metrics">
       ${metric('Average win',money(st.avgWin,cur),'','pos')}
@@ -1055,7 +1057,7 @@ function opts(list,val,blank){return (blank!==undefined?`<option value="">${blan
 function renderThumbs(kind){
   const el=$(kind==='trade'?'tradeThumbs':'stratThumbs');if(!el)return;
   const ids=kind==='trade'?tradeImgs:stratImgs;
-  el.innerHTML=ids.filter(id=>images[id]).map(id=>`<div class="thumb" onclick="openImage('${id}')"><img src="${images[id]}" alt=""><button type="button" class="x" aria-label="Remove image" onclick="event.stopPropagation();removeImg('${kind}','${id}')">×</button></div>`).join('');
+  el.innerHTML=ids.filter(id=>images[id]).map(id=>`<div class="thumb" onclick="openImage('${id}')"><img src="${esc(images[id])}" alt=""><button type="button" class="x" aria-label="Remove image" onclick="event.stopPropagation();removeImg('${kind}','${id}')">×</button></div>`).join('');
 }
 function compressImage(file,maxW=1100,q=0.72){
   return new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>{const img=new Image();img.onload=()=>{const sc=Math.min(1,maxW/img.width),c=document.createElement('canvas');c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);c.getContext('2d').drawImage(img,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',q));};img.onerror=rej;img.src=fr.result;};fr.onerror=rej;fr.readAsDataURL(file);});
@@ -1182,7 +1184,7 @@ function filteredLog(j){
   return arr;
 }
 function detailRow(j,t){
-  const imgs=(t.imgIds||[]).filter(id=>images[id]).map(id=>`<div class="thumb" onclick="openImage('${id}')"><img src="${images[id]}" alt="" loading="lazy"></div>`).join('');
+  const imgs=(t.imgIds||[]).filter(id=>images[id]).map(id=>`<div class="thumb" onclick="openImage('${id}')"><img src="${esc(images[id])}" alt="" loading="lazy"></div>`).join('');
   const rr=plannedRR(t),safeLink=/^https?:\/\//i.test(t.link||'')?t.link:'';
   return `<tr class="detail"><td colspan="12"><div class="detail-grid"><div><h5>Notes</h5><p>${t.notes?esc(t.notes):'<span class="dim">No notes.</span>'}</p>${t.link?`<h5>Chart</h5><p>${safeLink?`<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">${esc(t.link)}</a>`:esc(t.link)}</p>`:''}${imgs?`<div class="thumbs">${imgs}</div>`:''}</div><div><h5>Plan &amp; discipline</h5><p>Strategy: ${esc(stratName(j,t.strategyId))}<br>Stop loss: ${fmtPrice(t.sl)} · Take profit: ${fmtPrice(t.tp)} · Planned R:R: ${rr===null?'—':'1 : '+fmt(rr,2)}<br>Lots: ${t.lots==null?'—':fmt(t.lots,2)} · Risked: ${t.riskAmt==null?'—':money(t.riskAmt,j.currency)} · Session: ${esc(t.session||'—')}<br>Emotion: ${esc(t.emotion||'—')} · Mistake: ${esc(t.mistake||'—')}<br>Followed plan: ${t.followedPlan==='yes'?'Yes':(t.followedPlan==='no'?'No':'—')}${t.grade?' · Grade: '+esc(t.grade):''}</p></div></div></td></tr>`;
 }
@@ -1237,7 +1239,7 @@ function renderStrategies(){
   if(s)stratImgs=[...(s.imgIds||[])];
   const cards=j.strategies.map(x=>{
     const st=computeStats(j.trades.filter(t=>t.strategyId===x.id),0);
-    const imgs=(x.imgIds||[]).filter(id=>images[id]).map(id=>`<div class="thumb" onclick="openImage('${id}')"><img src="${images[id]}" alt="" loading="lazy"></div>`).join('');
+    const imgs=(x.imgIds||[]).filter(id=>images[id]).map(id=>`<div class="thumb" onclick="openImage('${id}')"><img src="${esc(images[id])}" alt="" loading="lazy"></div>`).join('');
     return `<section class="card strat"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div style="min-width:0"><h4>${esc(x.name)}</h4><div class="tf">${esc(x.timeframe||'No timeframe set')}</div></div>${st.n?`<span class="pill ${st.net>=0?'long':'short'}" style="text-transform:none">${moneyShort(st.net,cur)}</span>`:''}</div>${x.desc?`<p>${esc(x.desc)}</p>`:''}${x.rules&&x.rules.length?`<ul>${x.rules.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>`:''}${imgs?`<div class="thumbs" style="margin-bottom:12px">${imgs}</div>`:''}
       <div class="stats"><div><div class="t">Trades</div><div class="v">${st.n}</div></div><div><div class="t">Win rate</div><div class="v">${st.n?st.winRate.toFixed(0)+'%':'—'}</div></div><div><div class="t">Net P&amp;L</div><div class="v ${cls(st.net)}">${st.n?moneyShort(st.net,cur):'—'}</div></div><div><div class="t">PF</div><div class="v">${st.n?pfText(st.pf):'—'}</div></div><div><div class="t">Avg R</div><div class="v">${st.avgR===null?'—':fmt(st.avgR,2)}</div></div><div><div class="t">Expectancy</div><div class="v ${cls(st.expectancy)}">${st.n?moneyShort(st.expectancy,cur):'—'}</div></div></div>
       <div class="acts print-hide">${st.n?`<button class="btn small" data-f="strategy" data-v="${esc(x.name)}" onclick="drill(this)">View trades</button>`:''}<button class="btn small ghost" onclick="editStrategy('${x.id}')">${icon('edit')}Edit</button><button class="btn small ghost danger" onclick="deleteStrategy('${x.id}')">${icon('trash')}Delete</button></div></section>`;}).join('');
@@ -1300,7 +1302,7 @@ function renderReview(){
 ===================================================================== */
 let importHeaders=[],importRows=null,importMap={},importDateBy='close';
 const IMPORT_FIELDS=[['symbol','Symbol'],['type','Type (buy / sell)'],['volume','Volume / lots'],['openTime','Open time'],['closeTime','Close time'],['openPrice','Open price'],['closePrice','Close price'],['sl','Stop loss'],['tp','Take profit'],['profit','Profit'],['commission','Commission (optional)'],['swap','Swap (optional)']];
-function loadScript(src){return new Promise((res,rej)=>{if(document.querySelector(`script[src="${src}"]`)){res();return;}const s=document.createElement('script');s.src=src;s.onload=()=>res();s.onerror=()=>rej(new Error('load failed'));document.head.appendChild(s);});}
+function loadScript(src,ready){return new Promise((res,rej)=>{if(ready&&ready()){res();return;}const old=document.querySelector(`script[src="${src}"]`);if(old)old.remove();const s=document.createElement('script');s.src=src;s.onload=()=>res();s.onerror=()=>{s.remove();rej(new Error('load failed'));};document.head.appendChild(s);});}
 function importPanelHtml(){
   return `<details class="card import print-hide" id="importBox"${importRows?' open':''}><summary><span class="em-icon">${icon('upload')}</span><span><b style="font-weight:600">Import broker history</b><br><span class="hint">MetaTrader 4/5, cTrader, or any CSV / XLSX file</span></span>${icon('chevD','chev')}</summary><div class="card-b"><div class="section-sub" style="margin:0 0 12px">Upload closed trades with symbol, type, volume, prices and profit. Commission and swap are added into each trade's P&amp;L. The file is read in this browser; only the trades you import are saved.</div><input type="file" id="importFile" accept=".csv,.txt,.xlsx,.xls" onchange="handleImportFile(event)"><div id="importArea"></div></div></details>`;
 }
@@ -1356,7 +1358,7 @@ async function handleImportFile(evt){
     let aoa;
     if(/\.xlsx?$/i.test(file.name)){
       area.innerHTML='<div class="msg" style="color:var(--muted-foreground)">Loading spreadsheet reader (needs internet the first time)…</div>';
-      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',()=>window.XLSX);
       const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
       aoa=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''});
     }else aoa=parseDelimited(await file.text());
@@ -1433,6 +1435,10 @@ function importBackup(evt){
   const fr=new FileReader();
   fr.onload=()=>{try{
     const d=JSON.parse(fr.result);if(!d.state||!d.state.journals)throw new Error('bad');
+    const okId=v=>typeof v==='string'&&/^[\w-]{1,64}$/.test(v),js=Object.values(d.state.journals);
+    const bad=js.some(j=>!okId(j.id)||[...(j.trades||[]),...(j.strategies||[]),...(j.notes||[])].some(x=>!okId(x.id)||(x.strategyId&&!okId(x.strategyId))||(x.imgIds||[]).some(i=>!okId(i))))
+      ||Object.entries(d.images||{}).some(([k,v])=>!okId(k)||typeof v!=='string'||!/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(v));
+    if(bad)throw new Error('bad ids');
     if(!confirm(cloud.active?'Replace ALL journal data in your cloud account with the backup?':'Replace ALL current data in this browser with the backup?'))return;
     state=d.state;images=d.images||{};sanitize();resetTransient();calMonth='';logFilters=defaultFilters();expanded={};persist();renderAll();toast('Backup restored');
   }catch(e){alert('That does not look like a Ledger FX backup file.');}};
@@ -1453,11 +1459,11 @@ const MISTAKE_FIX={
   'Traded news':'Check the economic calendar each morning and stay flat 15 minutes either side of high-impact releases.',
   'Revenge trade':'After a loss, wait 30 minutes before the next entry. After two losses in a row, stop for the day.'
 };
-function plural(n,w){return n+' '+w+(n===1?'':'s');}
+function plural(n,w){return n+' '+(n===1?w:(/(s|x|ch|sh)$/.test(w)?w+'es':w+'s'));}
 function analyzeTrades(j,trades,base){
   const cur=j.currency,st=computeStats(trades,base),F=[],m=v=>money(v,cur,true),M=v=>money(Math.abs(v),cur);
   if(st.n<1)return {st,findings:[],verdict:'No trades in this period yet.'};
-  const MIN=Math.max(3,Math.round(st.n*0.05));
+  const MIN=Math.max(5,Math.round(st.n*0.05));
   // 1. edge
   const beWin=st.payoff?100/(1+st.payoff):null;
   if(st.net>0&&st.pf>=1.5)F.push({sev:'good',w:st.net,title:`Positive edge: profit factor ${pfText(st.pf)}`,detail:`You made ${m(st.net)} over ${plural(st.n,'trade')}, ${m(st.expectancy)} per trade on average.`,fix:'Keep risk per trade the same and protect the process that produced this. Change one thing at a time.'});
@@ -1488,15 +1494,16 @@ function analyzeTrades(j,trades,base){
   if(wse)F.push({sev:'bad',w:Math.abs(wse.net)*.8,title:`Losing session: ${wse.key}`,detail:`${m(wse.net)} over ${plural(wse.n,'trade')} in the ${wse.key} session.`,fix:`Stop opening new trades during ${wse.key} and keep your screen time for the sessions that pay.`});
   const L=trades.filter(t=>t.dir==='long'),S=trades.filter(t=>t.dir==='short');
   if(L.length>=MIN&&S.length>=MIN){const ls=computeStats(L,0),ss=computeStats(S,0);const [wk,wkS,okS]=ls.net<ss.net?['long',ls,ss]:['short',ss,ls];
-    if(wkS.net<0&&okS.net>0)F.push({sev:'bad',w:Math.abs(wkS.net)*.7,title:`Your ${wk} trades lose money`,detail:`${wk==='long'?'Longs':'Shorts'}: ${m(wkS.net)} over ${wkS.n}. ${wk==='long'?'Shorts':'Longs'}: ${m(okS.net)} over ${okS.n}.`,fix:`Only go ${wk} when the higher-timeframe trend clearly agrees, and check the ${wk} entries in your log for a repeating error.`});}
+    if(wkS.net<0&&okS.net>0)F.push({sev:'bad',w:Math.abs(wkS.net)*.7,title:`Your ${wk} trades lose money`,detail:`${wk==='long'?'Longs':'Shorts'}: ${m(wkS.net)} over ${plural(wkS.n,'trade')}. ${wk==='long'?'Shorts':'Longs'}: ${m(okS.net)} over ${plural(okS.n,'trade')}.`,fix:`Only go ${wk} when the higher-timeframe trend clearly agrees, and check the ${wk} entries in your log for a repeating error.`});}
   // 5. mistakes & plan
   const mist=groupStats(trades.filter(t=>t.mistake&&t.mistake!=='None'),t=>t.mistake).sort((a,b)=>a.net-b.net);
   if(mist.length&&mist[0].net<0){const tot=mist.reduce((a,r)=>a+Math.min(0,r.net),0),top=mist[0];
-    F.push({sev:'bad',w:Math.abs(tot)*1.1,title:`Mistakes cost ${M(tot)}`,detail:`"${top.key}" is the most expensive: ${plural(top.n,'time')}, ${m(top.net)}.${mist.length>1?` Next: "${mist[1].key}" (${m(mist[1].net)}).`:''}`,fix:MISTAKE_FIX[top.key]||'Write one rule that would have stopped this mistake and read it before every session.'});}
+    F.push({sev:top.n>=3?'bad':'info',w:Math.abs(tot)*1.1,title:`Mistakes cost ${M(tot)}`,detail:`"${top.key}" is the most expensive: ${plural(top.n,'time')}, ${m(top.net)}.${mist.length>1?` Next: "${mist[1].key}" (${m(mist[1].net)}).`:''}`,fix:MISTAKE_FIX[top.key]||'Write one rule that would have stopped this mistake and read it before every session.'});}
   const fp=trades.filter(t=>t.followedPlan==='yes'),bp2=trades.filter(t=>t.followedPlan==='no');
-  if(fp.length>=MIN&&bp2.length>=2){const a1=computeStats(fp,0),b1=computeStats(bp2,0);
+  if(fp.length>=MIN&&bp2.length>=3){const a1=computeStats(fp,0),b1=computeStats(bp2,0);
     if(b1.expectancy<a1.expectancy)F.push({sev:b1.net<0?'bad':'info',w:Math.abs(b1.net),title:`Breaking your plan costs ${M(b1.expectancy-a1.expectancy)} per trade`,detail:`Followed plan: ${m(a1.expectancy)} per trade over ${a1.n}. Broke plan: ${m(b1.expectancy)} per trade over ${b1.n} (${fmt(bp2.length/(fp.length+bp2.length)*100,0)}% of tagged trades).`,fix:MISTAKE_FIX['Ignored plan']});}
-  const emo=groupStats(trades.filter(t=>t.emotion),t=>t.emotion).filter(g=>g.n>=Math.max(3,Math.round(MIN/2))).sort((a,b)=>a.net-b.net);
+  const NEG_EMO=['Anxious','FOMO','Greedy','Fearful','Revenge','Bored','Tired','Overconfident'];
+  const emo=groupStats(trades.filter(t=>NEG_EMO.includes(t.emotion)),t=>t.emotion).filter(g=>g.n>=3&&g.winRate<st.winRate).sort((a,b)=>a.net-b.net);
   if(emo.length&&emo[0].net<0)F.push({sev:'bad',w:Math.abs(emo[0].net)*.6,title:`Trading while "${emo[0].key}" loses money`,detail:`${plural(emo[0].n,'trade')} entered while "${emo[0].key}": ${m(emo[0].net)}, ${fmt(emo[0].winRate,0)}% win rate.`,fix:`Before each entry, name how you feel. If it is "${emo[0].key}", skip the trade or halve the size.`});
   // 6. risk
   if(st.maxLossStreak>=4)F.push({sev:'info',w:st.maxLossStreak*Math.abs(st.avgLoss||1)*.3,title:`Longest losing streak: ${st.maxLossStreak} in a row`,detail:`Streaks like this are when revenge trades and oversizing happen.`,fix:'Set a daily stop: after 2 losses or -2R in a day, stop trading until tomorrow.'});
@@ -1512,7 +1519,7 @@ function analyzeTrades(j,trades,base){
   const order={bad:0,good:1,info:2};
   F.sort((a,b)=>order[a.sev]-order[b.sev]||b.w-a.w);
   const nb=F.filter(f=>f.sev==='bad').length;
-  const verdict=`<b>${st.net>0?'Profitable':'Losing'} period.</b> ${plural(st.n,'trade')}, ${fmt(st.winRate,1)}% win rate, profit factor ${pfText(st.pf)}, net ${m(st.net)} (${st.returnPct>=0?'+':''}${fmt(st.returnPct,2)}%). ${nb?`The report found ${plural(nb,'problem')} worth fixing; the most expensive is listed first.`:'No costly problems stood out in this period.'}`;
+  const verdict=`<b>${st.net>0?'Profitable':(st.net<0?'Losing':'Break-even')} period.</b> ${plural(st.n,'trade')}, ${fmt(st.winRate,1)}% win rate, profit factor ${pfText(st.pf)}, net ${m(st.net)} (${st.returnPct>=0?'+':''}${fmt(st.returnPct,2)}%). ${nb?`The report found ${plural(nb,'problem')} worth fixing; the most expensive is listed first.`:'No costly problems stood out in this period.'}`;
   return {st,findings:F,verdict};
 }
 function findingHtml(f){return `<div class="find ${f.sev}"><div class="ic">${f.sev==='bad'?'!':(f.sev==='good'?'✓':'i')}</div><div><div class="ft">${esc(f.title)}</div><div class="fd">${esc(f.detail)}</div></div>${f.fix?`<div class="fx"><b>${f.sev==='bad'?'Fix':'Next step'}:</b> ${esc(f.fix)}</div>`:''}</div>`;}
@@ -1531,10 +1538,12 @@ function openReport(){
   if(!j.trades.length){toast('Add some trades first. The report is built from them.');return;}
   reportRange=reportRange||dashRange;
   $('rvRange').innerHTML=[['all','All time'],['week','This week'],['month','This month'],['30d','Last 30 days'],['90d','Last 90 days'],['year','This year']].map(o=>`<option value="${o[0]}" ${reportRange===o[0]?'selected':''}>${o[1]}</option>`).join('');
+  reportReturnFocus=document.activeElement;
   $('reportView').classList.add('on');document.body.style.overflow='hidden';closeSidebar();
-  buildReport();
+  buildReport();setTimeout(()=>{const b=$('reportView').querySelector('button');if(b)b.focus();},30);
 }
-function closeReport(){$('reportView').classList.remove('on');document.body.style.overflow='';}
+let reportReturnFocus=null;
+function closeReport(){$('reportView').classList.remove('on');document.body.style.overflow='';if(reportReturnFocus&&reportReturnFocus.focus)reportReturnFocus.focus();}
 function reportSections(j,range){
   const cur=j.currency,trades=j.trades.filter(t=>inRange(t,range)),prior=j.trades.filter(t=>!inRange(t,range)).reduce((s,t)=>s+t.pnl,0),base=j.startBalance+prior;
   const {st,findings,verdict}=analyzeTrades(j,trades,base),secs=[];
@@ -1549,30 +1558,41 @@ function reportSections(j,range){
   const metricsRows=[['Average win',money(st.avgWin,cur)],['Average loss',money(st.avgLoss,cur)],['Payoff ratio',st.payoff===null?'—':fmt(st.payoff,2)],['Average R',st.avgR===null?'—':fmt(st.avgR,2)+'R'],['Best trade',st.best?money(st.best.pnl,cur,true)+' · '+esc(st.best.pair):'—'],['Worst trade',st.worst?money(st.worst.pnl,cur,true)+' · '+esc(st.worst.pair):'—'],['Longest win streak',st.maxWinStreak],['Longest loss streak',st.maxLossStreak]];
   secs.push(`<div class="rp-two"><div><h2>Key numbers</h2>${metricsRows.map(r=>`<div class="kv"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div><div><h2>R-multiples</h2>${rHistogram(trades)}</div></div>`);
   const tb=(rows,l)=>groupTable(rows,cur,l).replace(/ hide-sm/g,'');
-  secs.push(`<div class="rp-two"><div><h2>By strategy</h2>${tb(groupStats(trades,t=>stratName(j,t.strategyId)),'Strategy')}</div><div><h2>By instrument</h2>${tb(groupStats(trades,t=>t.pair).slice(0,10),'Pair')}</div></div>`);
+  secs.push(`<div class="rp-two"><div><h2>By strategy</h2>${tb(groupStats(trades,t=>stratName(j,t.strategyId)).slice(0,10),'Strategy')}</div><div><h2>By instrument</h2>${tb(groupStats(trades,t=>t.pair).slice(0,10),'Pair')}</div></div>`);
   const wd=groupStats(trades,t=>WEEKDAYS[dowIdx(t.date)]),wdRows=WEEKDAYS.map(d=>wd.find(r=>r.key===d)).filter(Boolean).map(r=>({label:r.key,value:r.net,n:r.n}));
   const sesRows=groupStats(trades.filter(t=>t.session),t=>t.session).map(r=>({label:r.key,value:r.net,n:r.n}));
   secs.push(`<div class="rp-two"><div><h2>By weekday</h2>${barsHtml(wdRows,cur)}</div><div><h2>By session</h2>${barsHtml(sesRows,cur,'No sessions recorded.')}</div></div>`);
   const mist=groupStats(trades.filter(t=>t.mistake&&t.mistake!=='None'),t=>t.mistake).sort((a,b)=>a.net-b.net),emo=groupStats(trades.filter(t=>t.emotion),t=>t.emotion);
   if(mist.length||emo.length)secs.push(`<div class="rp-two"><div><h2>Mistakes</h2>${mist.length?tb(mist,'Mistake'):'<div class="hint">None recorded.</div>'}</div><div><h2>Emotions</h2>${emo.length?tb(emo,'Emotion'):'<div class="hint">None recorded.</div>'}</div></div>`);
-  const list=[...trades].sort((a,b)=>cmpTrade(b,a)),CH=30;
-  for(let i=0;i<list.length;i+=CH){
-    const rows=list.slice(i,i+CH).map(t=>{const r=rMultiple(t);return `<tr><td class="mono">${esc(t.date)}</td><td class="sym">${esc(t.pair)}</td><td><span class="pill ${t.dir==='short'?'short':'long'}">${t.dir==='short'?'short':'long'}</span></td><td>${esc(stratName(j,t.strategyId))}</td><td class="num">${r===null?'—':fmt(r,2)+'R'}</td><td class="num ${cls(t.pnl)}">${money(t.pnl,cur,true)}</td><td>${esc(t.mistake&&t.mistake!=='None'?t.mistake:'')}</td></tr>`;}).join('');
-    secs.push(`<div><h2>${i?'Trades (continued)':'All trades'} <small>${i+1}–${Math.min(i+CH,list.length)} of ${list.length}, newest first</small></h2><div class="table-wrap"><table><thead><tr><th>Date</th><th>Pair</th><th>Side</th><th>Strategy</th><th class="num">R</th><th class="num">P&amp;L</th><th>Mistake</th></tr></thead><tbody>${rows}</tbody></table></div></div>`);
-  }
+  const list=[...trades].sort((a,b)=>cmpTrade(b,a));
+  secs.push({split:true,n:list.length,head:'<tr><th>Date</th><th>Pair</th><th>Side</th><th>Strategy</th><th class="num">R</th><th class="num">P&amp;L</th><th>Mistake</th></tr>',
+    rows:list.map(t=>{const r=rMultiple(t);return `<tr><td class="mono">${esc(t.date)}</td><td class="sym">${esc(t.pair)}</td><td><span class="pill ${t.dir==='short'?'short':'long'}">${t.dir==='short'?'short':'long'}</span></td><td>${esc(stratName(j,t.strategyId))}</td><td class="num">${r===null?'—':fmt(r,2)+'R'}</td><td class="num ${cls(t.pnl)}">${money(t.pnl,cur,true)}</td><td>${esc(t.mistake&&t.mistake!=='None'?t.mistake:'')}</td></tr>`;})});
   return {secs,label};
 }
 function buildReport(){
   reportRange=$('rvRange').value||reportRange;
   const j=journal(),{secs,label}=reportSections(j,reportRange),box=$('rvPages');
   $('rvSub').textContent=`${j.name} · ${label}`;
-  // measure each section inside an off-screen page, then fill A4 pages greedily
+  // measure each section inside an off-screen page, then fill A4 pages greedily; long tables are split by measured row height
   const probe=document.createElement('div');probe.className='rp';probe.style.cssText='position:fixed;left:-9999px;top:0;height:auto';
   const pb=document.createElement('div');pb.className='rp-body';probe.appendChild(pb);document.body.appendChild(probe);
-  const hs=secs.map(h=>{const d=document.createElement('div');d.innerHTML=h;pb.appendChild(d);const v=d.getBoundingClientRect().height;return v;});
-  document.body.removeChild(probe);
+  const measure=h=>{const d=document.createElement('div');d.innerHTML=h;pb.appendChild(d);const v=d.getBoundingClientRect().height;d.remove();return v;};
+  const tblHtml=(sec,from,to)=>`<div><h2>${from?'Trades (continued)':'All trades'} <small>${from+1}–${to} of ${sec.n}, newest first</small></h2><div class="table-wrap"><table><thead>${sec.head}</thead><tbody>${sec.rows.slice(from,to).join('')}</tbody></table></div></div>`;
   const CAP=1123-52-40-44,GAP=18,pages=[[]];let used=0;
-  secs.forEach((h,i)=>{const need=hs[i]+(used?GAP:0);if(used&&used+need>CAP){pages.push([]);used=0;}pages[pages.length-1].push(h);used+=hs[i]+(used?GAP:0);});
+  const place=(h,ht)=>{if(used&&used+GAP+ht>CAP){pages.push([]);used=0;}used+=(used?GAP:0)+ht;pages[pages.length-1].push(h);};
+  secs.forEach(sec=>{
+    if(typeof sec==='string'){place(sec,measure(sec));return;}
+    let from=0;
+    while(from<sec.rows.length){
+      const room=CAP-used-(used?GAP:0);let to=from+1;
+      // grow the chunk while it still fits in the room left on this page
+      while(to<sec.rows.length&&measure(tblHtml(sec,from,to+1))<=room)to++;
+      const h=tblHtml(sec,from,to),ht=measure(h);
+      if(ht>room&&used){pages.push([]);used=0;continue;}
+      place(h,ht);from=to;
+    }
+  });
+  document.body.removeChild(probe);
   box.innerHTML=pages.map((p,i)=>`<div class="rv-pagewrap"><div class="rp"><div class="rp-body">${p.map(h=>`<div>${h}</div>`).join('')}</div><div class="rp-foot"><span>Ledger FX · ${esc(j.name)}</span><span>Page ${i+1} of ${pages.length}</span></div></div></div>`).join('');
   fitReport();
 }
@@ -1582,16 +1602,16 @@ function fitReport(){
   sc.querySelectorAll('.rv-pagewrap').forEach(w=>{w.style.width=(794*k)+'px';w.style.height=(1123*k)+'px';w.firstElementChild.style.transform=k<1?`scale(${k})`:'';});
 }
 window.addEventListener('resize',()=>fitReport());
-function printReport(){document.body.classList.add('printing-report');setTimeout(()=>{window.print();document.body.classList.remove('printing-report');},50);}
+function printReport(){document.body.classList.add('printing-report');window.addEventListener('afterprint',()=>document.body.classList.remove('printing-report'),{once:true});setTimeout(()=>window.print(),50);}
 function inlineSvgStyles(root){ // html2canvas ignores CSS classes inside inline SVG, so copy the computed colours onto each shape
-  root.querySelectorAll('svg *').forEach(el=>{const cs=getComputedStyle(el);el.style.fill=cs.fill;el.style.stroke=cs.stroke;el.style.stopColor=cs.stopColor;el.style.strokeDasharray=cs.strokeDasharray;});
+  root.querySelectorAll('svg *').forEach(el=>{const cs=getComputedStyle(el);el.style.fill=cs.fill;el.style.stroke=cs.stroke;el.style.stopColor=cs.stopColor;el.style.strokeDasharray=cs.strokeDasharray;if(el.tagName==='text'){el.style.fontFamily=cs.fontFamily;el.style.fontSize=cs.fontSize;el.style.fontWeight=cs.fontWeight;}});
 }
 async function downloadReportPdf(){
   const btn=$('rvDl'),orig=btn.innerHTML;setBusy(btn,true,'Preparing…');
   const off=document.createElement('div');off.style.cssText='position:fixed;left:-10000px;top:0;width:794px';document.body.appendChild(off);
   try{
-    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
-    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',()=>window.html2canvas);
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',()=>window.jspdf);
     const {jsPDF}=window.jspdf,pdf=new jsPDF({unit:'pt',format:'a4',compress:true}),pw=pdf.internal.pageSize.getWidth(),ph=pdf.internal.pageSize.getHeight();
     const pages=[...$('rvPages').querySelectorAll('.rp')];
     for(let i=0;i<pages.length;i++){
@@ -1900,28 +1920,32 @@ async function sendReset(ev){
   const email=$('resetEmail').value.trim(),btn=$('resetBtn');
   if(!email){$('resetMsg').textContent='Enter your email.';return;}
   setBusy(btn,true,'Sending…');$('resetMsg').textContent='';$('resetInfo').textContent='';
-  const {error}=await cloud.sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+  let error;try{({error}=await cloud.sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname}));}catch(e){error=e;}
   setBusy(btn,false,'Send reset link');
   if(error){$('resetMsg').textContent=/rate|seconds/i.test(error.message||'')?'Too many reset emails were requested. Wait a minute and try again.':(error.message||'Could not send the email.');return;}
   $('resetInfo').textContent='If an account exists for that email, a reset link is on its way. Open it on this device to choose a new password.';
 }
+async function cancelRecovery(){try{sessionStorage.removeItem('fxj_recovery');}catch(e){}try{await cloud.sb.auth.signOut();}catch(e){}location.reload();}
 async function setNewPassword(ev){
   ev.preventDefault();
   const a=$('newPass').value,b=$('newPass2').value,btn=$('newPassBtn');
   if(a.length<8){$('newPassMsg').textContent='Use at least 8 characters.';return;}
   if(a!==b){$('newPassMsg').textContent='The two passwords do not match.';return;}
   setBusy(btn,true,'Saving…');$('newPassMsg').textContent='';
-  const {data,error}=await cloud.sb.auth.updateUser({password:a});
+  let data,error;try{({data,error}=await cloud.sb.auth.updateUser({password:a}));}catch(e){error=e;}
   setBusy(btn,false,'Save new password');
   if(error){$('newPassMsg').textContent=error.message||'Could not save the password.';return;}
-  $('newPass').value='';$('newPass2').value='';cloud.recovery=false;
+  $('newPass').value='';$('newPass2').value='';cloud.recovery=false;try{sessionStorage.removeItem('fxj_recovery');}catch(e){}
   toast('Password updated');
   await enterCloud(data.user);
 }
 function useLocalMode(){lsSet(MODE_KEY,'local');hideGate();startLocal();}
 function leaveLocalMode(){try{localStorage.removeItem(MODE_KEY);}catch(e){}location.reload();}
 async function signOut(){
-  if(cloud.busy||cloud.status==='pending'){await syncNow();}
+  if(cloud.busy||cloud.status==='pending'){
+    toast('Saving your last changes…');clearTimeout(cloud.timer);
+    for(let i=0;i<60&&(cloud.busy||cloud.status==='pending');i++){if(!cloud.busy&&cloud.status==='pending')await syncNow();else await new Promise(r=>setTimeout(r,250));}
+  }
   if(cloud.status==='error'&&!confirm('Some changes are not saved to the cloud yet. Sign out anyway?'))return;
   await cloud.sb.auth.signOut();location.reload();
 }
@@ -1951,7 +1975,8 @@ async function boot(){
   $('pairList').innerHTML=PAIRS.map(p=>`<option value="${p}">`).join('');
   // A password-reset link lands here with "type=recovery" (or an error) in the address.
   const hash=new URLSearchParams(location.hash.replace(/^#/,'')),query=new URLSearchParams(location.search);
-  cloud.recovery=hash.get('type')==='recovery'||query.get('type')==='recovery';
+  cloud.recovery=hash.get('type')==='recovery'||query.get('type')==='recovery'||sessionStorage.getItem('fxj_recovery')==='1';
+  if(cloud.recovery)try{sessionStorage.setItem('fxj_recovery','1');}catch(e){}
   const linkErr=hash.get('error_description')||query.get('error_description');
   // Cloud only: the journal never falls back to saving in this browser.
   if(!cloudConfigured()||!window.supabase||!window.supabase.createClient){
@@ -1959,7 +1984,7 @@ async function boot(){
     $('gateBtn').disabled=true;return;
   }
   cloud.sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
-  cloud.sb.auth.onAuthStateChange(evt=>{if(evt==='PASSWORD_RECOVERY'){cloud.recovery=true;showGate('', 'newpass');}});
+  cloud.sb.auth.onAuthStateChange(evt=>{if(evt==='PASSWORD_RECOVERY'){cloud.recovery=true;try{sessionStorage.setItem('fxj_recovery','1');}catch(e){}showGate('', 'newpass');}});
   const {data}=await cloud.sb.auth.getSession();
   if(location.hash||cloud.recovery)history.replaceState(null,'',location.pathname);
   if(data&&data.session&&data.session.user){
