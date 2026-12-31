@@ -1,6 +1,6 @@
 # Ledger FX — Forex Trading Journal
 
-A single-page forex trading journal: log trades, tag strategies, write review notes, attach chart screenshots, import broker history (MT4/MT5/cTrader CSV or XLSX) and see dashboard statistics (win rate, profit factor, expectancy, R-multiples, drawdown, equity curve).
+A single-page forex trading journal: log trades, tag strategies, write review notes, attach chart screenshots, import broker history (MT4/MT5/cTrader CSV or XLSX, or a screenshot of the trade history) and see dashboard statistics (win rate, profit factor, expectancy, R-multiples, drawdown, equity curve).
 
 Everything is in `index.html`. Open it in a browser or host it on any static host (GitHub Pages, Vercel, Netlify). No build step.
 
@@ -27,6 +27,15 @@ This copy is wired to the Supabase project `tjtvgpamhlfgzjtxegny` (eu-west-1), w
 2. In **Authentication → Users**, add your user with email and password (tick auto-confirm). The journal has no sign-up screen.
 3. In **Authentication → Sign In / Providers**, turn off "Allow new users to sign up" so nobody else can create an account with the public key.
 4. Put the project URL and its **publishable** (or legacy anon) key in `index.html`. Never put the `service_role` / secret key in this file.
+
+## Importing from a screenshot
+
+On **Add trade**, open **Import broker history** and paste a screenshot of your broker's trade history (Ctrl+V / ⌘V), drag it in, or choose an image (PNG, JPG, WEBP and most other image types). The picture is read in your browser with [Tesseract.js](https://github.com/naptha/tesseract.js), so no API key, account or paid service is needed; the reader (a few MB) downloads from the jsDelivr CDN the first time and is cached after that. Nothing about the picture is sent anywhere.
+
+- Rows are matched to the column headings in the picture (Ticket, Open/Close time, Open/Close price, Side or Type, Symbol, Volume, Profit, Commission, Swap). If no headings are in view, each line is read by its shape, which is less reliable.
+- Every row is checked against itself: for forex pairs, gold and silver the journal works out the P&L from the prices and lot size. A dropped decimal point or digit is corrected that way, a missing lot size is worked out from the P&L, and anything that still does not match is highlighted.
+- You get an editable table to fix values and untick rows before anything is saved. Trades already in the journal are unticked. The ticket number goes into the trade's notes.
+- Losses shown in red without a minus sign are read as negative.
 
 ## Notes
 

@@ -324,6 +324,30 @@ details.import>summary .chev{margin-left:auto;transition:transform .15s;color:va
 details.import[open]>summary .chev{transform:rotate(180deg)}
 details.import .card-b{padding-top:0}
 .import-map{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.shot-drop{border:1px dashed var(--ring);border-radius:var(--radius);padding:16px;text-align:center;outline:none;transition:background .12s,border-color .12s}
+.shot-drop:focus,.shot-drop.over{border-color:var(--foreground);background:var(--accent)}
+.shot-drop-t{display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:4px;font-size:14px}
+.shot-drop input{display:none}
+.shot-drop label{color:var(--foreground);cursor:pointer;font-weight:500;text-decoration:underline;text-underline-offset:3px}
+.shot-or{display:flex;align-items:center;gap:10px;margin:14px 0 10px;color:var(--muted-foreground);font-size:12.5px}
+.shot-or:before,.shot-or:after{content:"";flex:1;border-top:1px solid var(--border)}
+.shot-status{font-size:13px;margin-top:14px;color:var(--muted-foreground);display:flex;align-items:center;gap:8px}
+.shot-status:empty{display:none}
+.spin{width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--foreground);border-radius:50%;animation:shotspin .8s linear infinite;flex:none}
+@keyframes shotspin{to{transform:rotate(360deg)}}
+.shot-pics{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.shot-pics img{height:80px;max-width:260px;object-fit:cover;object-position:left top;border:1px solid var(--border);border-radius:6px;cursor:zoom-in}
+.shot-table td{padding:6px 6px;vertical-align:top}
+.shot-table input:not([type=checkbox]),.shot-table select{height:32px;font-size:13px;padding:0 6px;min-width:0}
+.shot-table input[type=date]{width:136px}.shot-table input[type=time]{width:92px}
+.shot-table input[type=number]{width:96px;text-align:right}.shot-table input.upper{width:92px}
+.shot-table select{width:78px;padding-right:22px;background-position:right 5px center}
+.shot-table input.warn,.shot-table select.warn{border-color:var(--neg);box-shadow:0 0 0 3px var(--neg-soft)}
+.shot-table input.soft,.shot-table select.soft{border-style:dashed;border-color:var(--ring)}
+.shot-table tr.off td:not(:first-child){opacity:.45}
+.shot-note{font-size:12.5px;min-width:170px;max-width:240px}
+.shot-note .pos{color:var(--pos)}.shot-note .neg{color:var(--neg)}.shot-note .muted{color:var(--muted-foreground)}
+.shot-note .hint{font-size:11.5px;margin-top:2px}
 
 /* strategies & notes */
 .strat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
@@ -1291,6 +1315,11 @@ async function addImages(files,kind){
 }
 function removeImg(kind,id){const arr=kind==='trade'?tradeImgs:stratImgs,i=arr.indexOf(id);if(i>=0)arr.splice(i,1);renderThumbs(kind);}
 document.addEventListener('paste',e=>{
+  const ib=$('importBox');
+  if(activeTab==='add'&&ib&&ib.open&&e.clipboardData){
+    const files=Array.from(e.clipboardData.items||[]).filter(i=>i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);
+    if(files.length){e.preventDefault();handleShotFiles(files);return;}
+  }
   let kind=null;if(activeTab==='add'&&$('tradeThumbs'))kind='trade';else if(activeTab==='strategies'&&$('stratThumbs'))kind='strat';
   if(!kind||!e.clipboardData)return;
   const files=Array.from(e.clipboardData.items||[]).filter(i=>i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);
@@ -1542,7 +1571,7 @@ let importHeaders=[],importRows=null,importMap={},importDateBy='close';
 const IMPORT_FIELDS=[['symbol','Symbol'],['type','Type (buy / sell)'],['volume','Volume / lots'],['openTime','Open time'],['closeTime','Close time'],['openPrice','Open price'],['closePrice','Close price'],['sl','Stop loss'],['tp','Take profit'],['profit','Profit'],['commission','Commission (optional)'],['swap','Swap (optional)']];
 function loadScript(src,ready){return new Promise((res,rej)=>{if(ready&&ready()){res();return;}const old=document.querySelector(`script[src="${src}"]`);if(old)old.remove();const s=document.createElement('script');s.src=src;s.onload=()=>res();s.onerror=()=>{s.remove();rej(new Error('load failed'));};document.head.appendChild(s);});}
 function importPanelHtml(){
-  return `<details class="card import print-hide" id="importBox"${importRows?' open':''}><summary><span class="em-icon">${icon('upload')}</span><span><b style="font-weight:600">Import broker history</b><br><span class="hint">MetaTrader 4/5, cTrader, or any CSV / XLSX file</span></span>${icon('chevD','chev')}</summary><div class="card-b"><div class="section-sub" style="margin:0 0 12px">Upload closed trades with symbol, type, volume, prices and profit. Commission and swap are added into each trade's P&amp;L. The file is read in this browser; only the trades you import are saved.</div><input type="file" id="importFile" accept=".csv,.txt,.xlsx,.xls" onchange="handleImportFile(event)"><div id="importArea"></div></div></details>`;
+  return `<details class="card import print-hide" id="importBox"${importRows?' open':''}><summary><span class="em-icon">${icon('upload')}</span><span><b style="font-weight:600">Import broker history</b><br><span class="hint">Screenshot, MetaTrader 4/5, cTrader, or any CSV / XLSX file</span></span>${icon('chevD','chev')}</summary><div class="card-b"><div class="section-sub" style="margin:0 0 12px">Bring in closed trades with symbol, side, volume, prices and profit. Commission and swap are added into each trade's P&amp;L. Screenshots and files are read in this browser; only the trades you import are saved.</div>${shotDropHtml()}<input type="file" id="importFile" accept=".csv,.txt,.xlsx,.xls,image/*" onchange="handleImportFile(event)"><div id="importArea"></div></div></details>`;
 }
 function splitLine(line,d){const out=[];let cur='',q=false;for(let i=0;i<line.length;i++){const c=line[i];if(q){if(c==='"'){if(line[i+1]==='"'){cur+='"';i++;}else q=false;}else cur+=c;}else{if(c==='"')q=true;else if(c===d){out.push(cur);cur='';}else cur+=c;}}out.push(cur);return out;}
 function parseDelimited(text){
@@ -1591,6 +1620,8 @@ function guessImport(h){
 }
 async function handleImportFile(evt){
   const file=evt.target.files[0];if(!file)return;
+  if(/^image\//.test(file.type)||/\.(png|jpe?g|webp|bmp|gif|avif|tiff?)$/i.test(file.name)){evt.target.value='';handleShotFiles([file]);return;}
+  shotList=null;
   const area=$('importArea');
   try{
     let aoa;
@@ -1647,7 +1678,393 @@ function doImport(){
   importRows=null;importHeaders=[];importMap={};persist();activeTab='log';logFilters=defaultFilters();renderAll();
   toast(`Imported ${added} trade${added===1?'':'s'}${dup?` · ${dup} duplicate${dup===1?'':'s'} skipped`:''}${all.length-ok.length?` · ${all.length-ok.length} rows ignored`:''}`);
 }
-function cancelImport(){importRows=null;importHeaders=[];importMap={};const a=$('importArea');if(a)a.innerHTML='';const f=$('importFile');if(f)f.value='';}
+function cancelImport(){shotList=null;importRows=null;importHeaders=[];importMap={};const a=$('importArea');if(a)a.innerHTML='';const f=$('importFile');if(f)f.value='';}
+
+/* =====================================================================
+   IMPORT FROM A SCREENSHOT (read in this browser with Tesseract.js, no key or outside service)
+===================================================================== */
+/* ---- screenshot import: pure helpers (no DOM) ---- */
+function shotPrepPixels(d){
+  // grayscale, flip dark themes to dark-on-light, and stretch contrast so the text reader sees clean ink
+  const p=d.data,n=d.width*d.height,g=new Uint8Array(n),hist=new Uint32Array(256);
+  for(let i=0;i<n;i++){const v=(77*p[i*4]+150*p[i*4+1]+29*p[i*4+2])>>8;g[i]=v;hist[v]++;}
+  let acc=0,med=0;for(;med<255;med++){acc+=hist[med];if(acc>=n/2)break;}
+  const inv=med<128,h2=new Uint32Array(256);
+  for(let i=0;i<n;i++){const v=inv?255-g[i]:g[i];g[i]=v;h2[v]++;}
+  let lo=0,hi=255;acc=0;for(let v=0;v<256;v++){acc+=h2[v];if(acc>=n*0.02){lo=v;break;}}
+  acc=0;for(let v=255;v>=0;v--){acc+=h2[v];if(acc>=n*0.02){hi=v;break;}}
+  if(hi-lo<40){lo=0;hi=255;}
+  // the curve darkens faint grey text (column headings) without filling in the letters
+  const k=255/(hi-lo),lut=new Uint8Array(256);for(let v=0;v<256;v++){let x=(v-lo)*k;x=x<0?0:x>255?255:x;lut[v]=Math.round(255*Math.pow(x/255,1.5));}
+  for(let i=0;i<n;i++){const v=lut[g[i]];p[i*4]=p[i*4+1]=p[i*4+2]=v;p[i*4+3]=255;}
+  return inv;
+}
+const SHOT_MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,sept:9,oct:10,nov:11,dec:12};
+function parseShotDT(s){
+  s=String(s||'').replace(/[’‘`´]/g,"'").replace(/\s+/g,' ').trim();if(!s)return null;
+  let date=null,rest=s,m;
+  if((m=s.match(/(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})/))){date=`${m[1]}-${pad2(m[2])}-${pad2(m[3])}`;rest=s.replace(m[0],' ');}
+  else if((m=s.match(/(\d{1,2})[.\-\/](\d{1,2})[.\-\/](\d{4}|\d{2})(?!\d)/))){const a=+m[1],b=+m[2];let d=a,mo=b;if(a<=12&&b>12){mo=a;d=b;}const y=m[3].length===2?'20'+m[3]:m[3];date=`${y}-${pad2(mo)}-${pad2(d)}`;rest=s.replace(m[0],' ');}
+  else if((m=s.match(/(\d{1,2})\s*([A-Za-z]{3,9})\.?[\s',\-]*(\d{4}|\d{2})(?!\d)/))&&SHOT_MON[m[2].toLowerCase().slice(0,m[2].toLowerCase()==='sept'?4:3)]){const mo=SHOT_MON[m[2].toLowerCase().slice(0,3)];const y=m[3].length===2?'20'+m[3]:m[3];date=`${y}-${pad2(mo)}-${pad2(m[1])}`;rest=s.replace(m[0],' ');}
+  else if((m=s.match(/([A-Za-z]{3,9})\.?\s*(\d{1,2})(?:st|nd|rd|th)?[\s,']+(\d{4}|\d{2})(?!\d)/))&&SHOT_MON[m[1].toLowerCase().slice(0,3)]){const mo=SHOT_MON[m[1].toLowerCase().slice(0,3)];const y=m[3].length===2?'20'+m[3]:m[3];date=`${y}-${pad2(mo)}-${pad2(m[2])}`;rest=s.replace(m[0],' ');}
+  if(!date||!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date))return null;
+  let time='';
+  if((m=rest.match(/(\d{1,2})\s*[:.]\s*(\d{2})(?:\s*[:.]\s*\d{2})?\s*([ap]\.?m\.?)?/i))){let h=+m[1];const mi=+m[2];if(m[3]){const pm=/p/i.test(m[3]);if(h===12)h=pm?12:0;else if(pm)h+=12;}if(h<24&&mi<60)time=pad2(h)+':'+pad2(mi);}
+  return {date,time};
+}
+/* read a number the text reader produced; ok=false when a character could not be trusted */
+function ocrNum(s){
+  let t=String(s||'').trim();if(!t)return {v:null,ok:false,raw:''};
+  const raw=t;
+  let neg=/^\(.*\)$/.test(t)||/^[\-−–—]/.test(t)||/[\-−–]$/.test(t);
+  t=t.replace(/[$€£¥₹]|(lots?|units?|usd|eur|gbp|jpy|aud|cad|chf|nzd|pips?|pts)\b/gi,'').replace(/\s+/g,'');
+  if((t.match(/[A-Za-z]/g)||[]).length>(t.match(/\d/g)||[]).length)return {v:null,ok:false,raw};
+  t=t.replace(/[oOQD]/g,'0').replace(/[lI|!iJ]/g,'1').replace(/[sS]/g,'5').replace(/B/g,'8').replace(/Z/g,'2');
+  let ok=true;
+  if(/[A-Za-z]/.test(t))ok=false;
+  t=t.replace(/[()+\-−–—]/g,'');
+  // thousands separators: 1,234.56 or 1.234,56
+  if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t))t=t.replace(/,/g,'');
+  else if(/^\d{1,3}(\.\d{3})+,\d+$/.test(t))t=t.replace(/\./g,'').replace(',','.');
+  else if(/^\d+,\d{1,2}$/.test(t))t=t.replace(',','.');
+  t=t.replace(/[^0-9.]/g,'');
+  if(!/^\d*\.?\d+$/.test(t)&&!/^\d+$/.test(t))return {v:null,ok:false,raw};
+  const v=parseFloat(t);if(isNaN(v))return {v:null,ok:false,raw};
+  return {v:neg?-v:v,ok,raw,dec:t.includes('.')?t.split('.')[1].length:0};
+}
+function shotSymbol(s){
+  let t=String(s||'').toUpperCase().replace(/[\s\/]/g,'');
+  const known=['XAUUSD','XAGUSD','XAUEUR','BTCUSD','ETHUSD','US30','NAS100','US100','SPX500','US500','GER40','UK100','USOIL','UKOIL','JPN225'];
+  const ccy=['USD','EUR','GBP','JPY','CHF','CAD','AUD','NZD','MXN','ZAR','TRY','SGD','NOK','SEK','HKD','CNH','PLN'];
+  const base=t.split(/[._#]/)[0];
+  for(const k of known)if(base.startsWith(k))return k;
+  const letters=base.replace(/0/g,'O').replace(/1/g,'I').replace(/5/g,'S').replace(/8/g,'B');
+  if(/^[A-Z]{6}/.test(letters)&&ccy.includes(letters.slice(0,3))&&ccy.includes(letters.slice(3,6)))return letters.slice(0,6);
+  return normSymbol(base);
+}
+function shotKnownPair(p){
+  if(!p)return false;if(/^(XAU|XAG|BTC|ETH|US30|NAS100|US100|SPX500|US500|GER40|UK100|USOIL|UKOIL|JPN225)/.test(p))return true;
+  const c=['USD','EUR','GBP','JPY','CHF','CAD','AUD','NZD','MXN','ZAR','TRY','SGD','NOK','SEK','HKD','CNH','PLN'];
+  if(p.length===6&&c.includes(p.slice(0,3))&&c.includes(p.slice(3)))return true;
+  try{return journal().trades.some(t=>t.pair===p);}catch(e){return false;}
+}
+function shotSide(s){
+  const t=String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  if(/buy|bu[yv]|8uy|long/.test(t))return 'long';
+  if(/sel|se1|5el|short/.test(t))return 'short';
+  return null;
+}
+const SHOT_HEAD=/^(ticket|order|deal|position|positions|id|open|opening|close|closing|entry|exit|time|date|price|side|type|direction|symbol|instrument|pair|market|item|volume|lots?|size|qty|quantity|profit|p\/l|pnl|p&l|net|gross|commission|swap|fees?|s\/l|t\/p|sl|tp|utc|\(utc\))$/i;
+/* group words into lines, find the header line, then put every word under the nearest heading */
+function shotLayout(words){
+  words=words.filter(w=>/[A-Za-z0-9]/.test(w.text)&&w.bbox.x1>w.bbox.x0);
+  if(!words.length)return {header:null,rows:[]};
+  const hs=words.map(w=>w.bbox.y1-w.bbox.y0).sort((a,b)=>a-b),H=hs[Math.floor(hs.length/2)]||10;
+  const sorted=words.map(w=>({...w,yc:(w.bbox.y0+w.bbox.y1)/2,xc:(w.bbox.x0+w.bbox.x1)/2})).sort((a,b)=>a.yc-b.yc);
+  const lines=[];
+  sorted.forEach(w=>{const L=lines[lines.length-1];if(L&&Math.abs(w.yc-L.yc)<=H*0.55){L.words.push(w);L.yc=(L.yc*(L.words.length-1)+w.yc)/L.words.length;}else lines.push({yc:w.yc,words:[w]});});
+  lines.forEach(L=>L.words.sort((a,b)=>a.bbox.x0-b.bbox.x0));
+  let hi=-1,best=0;
+  lines.forEach((L,i)=>{
+    const ks=L.words.map(w=>w.text.toLowerCase().replace(/[^a-z\/&()]/g,''));
+    const score=ks.filter(k=>SHOT_HEAD.test(k)).length,key=ks.some(k=>/symbol|instrument|pair|market|item/.test(k))||ks.some(k=>/profit|p\/l|pnl|p&l/.test(k));
+    if(key&&score>=3&&score>best){best=score;hi=i;}
+  });
+  if(hi<0)return {header:null,rows:lines.map(L=>({words:L.words,yc:L.yc})),H};
+  const hw=lines[hi].words,hh=hw.map(w=>w.bbox.y1-w.bbox.y0).sort((a,b)=>a-b)[Math.floor(hw.length/2)];
+  const labels=[];
+  hw.forEach(w=>{const L=labels[labels.length-1];if(L&&w.bbox.x0-L.x1<hh*0.9){L.text+=' '+w.text;L.x1=w.bbox.x1;}else labels.push({text:w.text,x0:w.bbox.x0,x1:w.bbox.x1});});
+  const seen={};labels.forEach(L=>{L.text=L.text.trim();const k=L.text.toLowerCase();seen[k]=(seen[k]||0)+1;if(seen[k]>1)L.text+=` (${seen[k]})`;});
+  const left=labels[0].x0-hh*3,right=labels[labels.length-1].x1+hh*3;
+  const rows=[];
+  for(let i=hi+1;i<lines.length;i++){
+    const cells={};
+    lines[i].words.forEach(w=>{
+      if(w.xc<left||w.xc>right)return;
+      let bi=0,bd=Infinity,bc=Infinity;
+      labels.forEach((L,k)=>{const d=w.xc<L.x0?L.x0-w.xc:(w.xc>L.x1?w.xc-L.x1:0),c=Math.abs(w.xc-(L.x0+L.x1)/2);if(d<bd||(d===bd&&c<bc)){bd=d;bc=c;bi=k;}});
+      const key=labels[bi].text,c=cells[key]||(cells[key]={text:'',bbox:{x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity},conf:100});
+      c.text+=(c.text?' ':'')+w.text;c.conf=Math.min(c.conf,w.confidence==null?100:w.confidence);
+      c.bbox={x0:Math.min(c.bbox.x0,w.bbox.x0),y0:Math.min(c.bbox.y0,w.bbox.y0),x1:Math.max(c.bbox.x1,w.bbox.x1),y1:Math.max(c.bbox.y1,w.bbox.y1)};
+    });
+    if(Object.keys(cells).length)rows.push({cells,yc:lines[i].yc});
+  }
+  return {header:labels,rows,H:hh};
+}
+/* fill in or correct a value using the other readable values of the trade */
+const SHOT_NUM=['lots','entry','exit','pnl','commission','swap'];
+function shotDigits(v){return String(Math.abs(v)).replace('.','').replace(/^0+/,'').replace(/0+$/,'');}
+function isSubseq(a,b){let i=0;for(const ch of b){if(ch===a[i])i++;}return i===a.length;}
+function shotCheck(t){
+  t.flags=t.flags||{};t.was=t.was||{};
+  if(!t.dir&&t.entry!=null&&t.exit!=null&&t.pnl!=null&&t.exit!==t.entry&&t.pnl!==0){t.dir=((t.exit>t.entry)===(t.pnl>0))?'long':'short';t.flags.dir='guessed';}
+  if(!t.pair||!t.dir)return t;
+  const gross=t.pnl;
+  const c=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:t.lots}).val;
+  if(t.lots==null||t.flags.lots==='unsure'){
+    const one=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:1}).val;
+    if(one&&gross!=null){const l=Math.round(gross/one*100)/100;if(l>0&&Math.abs(l*one-gross)<=Math.max(0.02,Math.abs(gross)*0.02)){if(t.lots!=null)t.was.lots=t.lots;t.lots=l;t.flags.lots='calc';}}
+    return t;
+  }
+  if(c==null)return t;
+  if(gross==null){t.pnl=c;t.flags.pnl='calc';return t;}
+  if(Math.abs(c-gross)<=Math.max(0.02,Math.abs(c)*0.03)){t.verified=true;if(t.flags.pnl==='unsure')delete t.flags.pnl;return t;}
+  const sameSign=Math.sign(c)===Math.sign(gross)||gross===0;
+  const close=(a,b)=>a.length>=2&&a.length>=b.length-1&&isSubseq(a,b);
+  if(t.flags.pnl==='unsure'||(sameSign&&close(shotDigits(gross),shotDigits(c)))){t.was.pnl=t.pnl;t.pnl=c;t.flags.pnl='fixed';t.verified=true;return t;}
+  const one=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:1}).val;
+  if(one){const l=Math.round(gross/one*100)/100;if(l>0&&Math.abs(l*one-gross)<=Math.max(0.02,Math.abs(gross)*0.02)&&shotDigits(t.lots).length>=shotDigits(l).length-1&&isSubseq(shotDigits(t.lots),shotDigits(l))){t.was.lots=t.lots;t.lots=l;t.flags.lots='fixed';t.verified=true;return t;}}
+  if(!sameSign&&Math.abs(Math.abs(c)-Math.abs(gross))<=Math.max(0.02,Math.abs(c)*0.03)){t.was.pnl=t.pnl;t.pnl=-t.pnl;t.flags.pnl='sign';t.verified=true;return t;}
+  t.flags.pnl='mismatch';t.calc=c;return t;
+}
+/* most values in a price column have the same number of decimals; put back a dropped decimal point */
+function shotFixDecimals(drafts,key){
+  const ds=drafts.map(t=>t[key+'_dec']).filter(d=>d>0),cnt={};ds.forEach(d=>cnt[d]=(cnt[d]||0)+1);
+  const dec=+Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0];if(!dec)return;
+  const vals=drafts.filter(t=>t[key+'_dec']===dec).map(t=>Math.abs(t[key])).sort((a,b)=>a-b),med=vals[Math.floor(vals.length/2)];
+  drafts.forEach(t=>{
+    if(t[key]==null||t[key+'_dec']!==0)return;
+    const fixed=t[key]/Math.pow(10,dec);
+    if(med&&Math.abs(Math.abs(fixed)-med)/med<0.5&&!(Math.abs(Math.abs(t[key])-med)/med<0.5)){t[key]=fixed;t.flags[key]='fixed';}
+  });
+}
+function shotMap(header){
+  const heads=header.map(L=>L.text),map=guessImport(heads),L=heads.map(h=>h.toLowerCase());
+  if(!map.profit)map.profit=heads[L.findIndex(h=>/^net\b|p&l|pnl|p\/l|gain|result/.test(h))]||'';
+  map.ticket=heads[L.findIndex(h=>/ticket|order|deal|position|^id$|^#$/.test(h))]||'';
+  return map;
+}
+function shotDrafts(layout,colorOf){
+  const out=[];if(!layout.header)return out;
+  const map=shotMap(layout.header);
+  layout.rows.forEach(r=>{
+    const cell=k=>map[k]&&r.cells[map[k]]?r.cells[map[k]]:null;
+    const txt=k=>{const c=cell(k);if(!c)return '';if(c.reread==null)return c.text;const dg=x=>(String(x).match(/\d/g)||[]).length;return dg(c.reread)>=dg(c.text)?c.reread:c.text;};
+    const pair=shotSymbol(txt('symbol')),dir=shotSide(txt('type'));
+    const t={pair:pair&&/[A-Z]/.test(pair)?pair:'',dir,flags:{},cells:{}};
+    const nums={lots:'volume',entry:'openPrice',exit:'closePrice',pnl:'profit',commission:'commission',swap:'swap',sl:'sl',tp:'tp'};
+    let found=0;
+    Object.entries(nums).forEach(([k,f])=>{
+      const c=cell(f);if(!c)return;t.cells[k]=c.bbox;
+      const n=ocrNum(txt(f));
+      if(n.v==null){if(c.text.trim())t.flags[k]='unsure';return;}
+      t[k]=n.v;t[k+'_dec']=n.dec;found++;if(!n.ok||(n.v===0&&(k==='lots'||k==='entry'||k==='exit')))t.flags[k]='unsure';
+    });
+    if(t.pnl!=null&&t.pnl>0&&colorOf&&t.cells.pnl&&colorOf(t.cells.pnl)==='red'&&!/^[\-−–(]/.test(txt('profit').trim())){t.pnl=-t.pnl;}
+    const o=parseShotDT(txt('openTime')),cl=parseShotDT(txt('closeTime'));
+    const use=cl||o;t.date=use?use.date:'';t.time=use?use.time:'';t.openTime=o;t.closeTime=cl;
+    if(!use)t.flags.date='unsure';
+    const tk=txt('ticket').replace(/[^0-9]/g,'');if(tk.length>=4)t.ticket=tk;
+    if((shotKnownPair(t.pair)||t.dir)&&(t.date||(t.entry!=null&&t.exit!=null))&&found>=1)out.push(t);
+  });
+  ['entry','exit','lots'].forEach(k=>shotFixDecimals(out,k));
+  out.forEach(t=>{shotCheck(t);if(t.pnl!=null&&(t.commission||t.swap))t.pnl=Math.round((t.pnl+(t.commission||0)+(t.swap||0))*100)/100;});
+  return out;
+}
+
+/* no column headings on the picture: read each line by its shape (side, symbol, a run of prices, then profit last) */
+function shotPatternDrafts(rows,colorOf){
+  const out=[],hasSym=r=>r.words.some(w=>shotKnownPair(shotSymbol(w.text)));
+  const nNum=r=>r.words.filter(w=>/\d\.\d/.test(w.text)&&!/:/.test(w.text)&&ocrNum(w.text).v!=null&&!/^\d{4}[.\-\/]\d{1,2}[.\-\/]\d/.test(w.text)).length;
+  const merged=[];
+  for(let i=0;i<rows.length;i++){const r=rows[i],nx=rows[i+1];
+    if(nx&&hasSym(r)&&!hasSym(nx)&&nNum(r)<3&&nNum(nx)>=1){merged.push({words:r.words.concat(nx.words)});i++;}else merged.push(r);}
+  merged.forEach(r=>{
+    const ws=r.words.map(w=>w.text);if(ws.length<4)return;
+    let side=null,sym='',si=-1;
+    ws.forEach((w,i)=>{if(!side){const d=shotSide(w);if(d&&w.replace(/[^a-z]/gi,'').length<=5){side=d;}}const y=shotSymbol(w);if(!sym&&/^[A-Z]{3,}[A-Z0-9]*$/.test(y)&&shotKnownPair(y)){sym=y;si=i;}});
+    if(!sym&&!side)return;
+    let dt=null;for(let i=ws.length-1;i>=0&&!dt;i--)dt=parseShotDT(ws.slice(i).join(' '));
+    const skip=new Set([si]),isT=x=>/^\d{1,2}[:.]\d{2}([:.]\d{2})?$/.test(x);
+    ws.forEach((w,i)=>{const m=w.match(/[A-Za-z]{3,}/);if(!m||!SHOT_MON[m[0].toLowerCase().slice(0,3)])return;skip.add(i);
+      if(/^\d{1,2}$/.test(ws[i-1]||''))skip.add(i-1);
+      for(let k=i+1;k<=i+3&&k<ws.length;k++){if(/^\d{2,4},?$/.test(ws[k])&&k===i+1||isT(ws[k])||/^[ap]m$/i.test(ws[k]))skip.add(k);else if(/[A-Za-z0-9]/.test(ws[k]))break;}});
+    ws.forEach((w,i)=>{if(isT(w)&&/^\d{4}[.\-\/]\d{1,2}[.\-\/]\d/.test(ws[i-1]||''))skip.add(i);});
+    const nums=[];
+    r.words.forEach((w,i)=>{
+      const x=w.text;if(skip.has(i)||/[:]/.test(x)||/^\d{4}[.\-\/]\d{1,2}[.\-\/]\d/.test(x)||/^\d{1,2}[.\-\/]\d{1,2}[.\-\/]\d{2,4}$/.test(x)||/[A-Za-z]{3}/.test(x.replace(/lots?|usd/gi,'')))return;
+      const n=ocrNum(x);if(n.v==null)return;
+      if(!n.dec&&String(Math.abs(n.v)).length>=6)return;
+      nums.push({...n,i,bbox:w.bbox});
+    });
+    if(nums.length<2)return;
+    let pi=-1,best=1;
+    for(let a=0;a<nums.length;a++)for(let b=a+1;b<nums.length;b++){const x=Math.abs(nums[a].v),y=Math.abs(nums[b].v);if(x>0&&y>0&&nums[a].dec&&nums[b].dec){const d=Math.abs(x-y)/Math.max(x,y);if(d<0.05&&(pi<0||x>Math.abs(nums[pi].v)||d<best&&x===Math.abs(nums[pi].v))){pi=a;best=d;}}}
+    const t={pair:sym,dir:side,flags:{layout:'guess'},cells:{}};
+    let rest=nums;
+    if(pi>=0){const ref=Math.abs(nums[pi].v),cl=nums.filter(n=>Math.abs(Math.abs(n.v)-ref)/ref<0.1&&n.dec);t.entry=cl[0].v;t.exit=cl[cl.length-1].v;rest=nums.filter(n=>!cl.includes(n));}
+    while(rest.length>1&&!rest[rest.length-1].dec&&Math.abs(rest[rest.length-1].v)<10)rest=rest.slice(0,-1);
+    if(rest.length){const p=rest[rest.length-1];t.pnl=p.v;if(p.v>0&&colorOf&&colorOf(p.bbox)==='red'&&!/^[\-−–(]/.test(p.raw))t.pnl=-p.v;t.cells.pnl=p.bbox;if(!p.ok)t.flags.pnl='unsure';const l=rest.slice(0,-1).find(n=>n.v>0&&n.v<=1000);if(l){t.lots=l.v;if(!l.ok)t.flags.lots='unsure';}}
+    t.date=dt?dt.date:'';t.time=dt?dt.time:'';if(!dt)t.flags.date='unsure';
+    const tk=ws.find(w=>/^\d{6,}$/.test(w));if(tk)t.ticket=tk;
+    if(t.pnl!=null||t.entry!=null)out.push(t);
+  });
+  ['entry','exit'].forEach(k=>out.forEach(t=>{t[k+'_dec']=t[k]==null?null:(String(t[k]).split('.')[1]||'').length;}));
+  out.forEach(shotCheck);
+  return out;
+}
+/* ---- screenshot import: reading the picture and the check-before-import table ---- */
+const OCR_JS='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+let shotList=null,shotPics=[],shotBusy=false;
+function shotDropHtml(){
+  return `<div class="shot-drop" id="shotDrop" tabindex="0" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="shotDrop(event)">
+    <div class="shot-drop-t">${icon('upload')}<b>Screenshot of your trade history</b></div>
+    <div class="hint">Paste it here with Ctrl+V (⌘V on Mac), drag it in, or <label>choose an image<input type="file" accept="image/*" multiple onchange="handleShotFiles(this.files);this.value=''"></label>. PNG, JPG, WEBP and most other image types work. Each row needs the pair, side, prices or P&amp;L.</div>
+  </div>
+  <div class="shot-or"><span>or upload a CSV / XLSX file</span></div>`;
+}
+function shotDrop(e){e.preventDefault();e.currentTarget.classList.remove('over');handleShotFiles(e.dataTransfer&&e.dataTransfer.files);}
+function shotStatus(html){const el=$('shotStatus');if(el)el.innerHTML=html;}
+function shotLoadImage(file){
+  return new Promise((res,rej)=>{const url=URL.createObjectURL(file),img=new Image();img.onload=()=>res({img,url});img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('image'));};img.src=url;});
+}
+async function handleShotFiles(files){
+  files=Array.from(files||[]).filter(f=>f&&(/^image\//.test(f.type)||/\.(png|jpe?g|webp|bmp|gif|avif|tiff?)$/i.test(f.name||'')));
+  if(!files.length){toast('That is not an image file');return;}
+  if(shotBusy){toast('Still reading the last screenshot');return;}
+  const box=$('importBox');if(box)box.open=true;
+  const area=$('importArea');if(!area)return;
+  if(importRows){importRows=null;importHeaders=[];importMap={};}
+  if(!$('shotStatus'))area.innerHTML='<div id="shotStatus" class="shot-status"></div><div id="shotPreview"></div>';
+  shotBusy=true;let worker=null;
+  try{
+    shotStatus('<span class="spin"></span>Loading the text reader. The first time this downloads a few MB, after that it is quick.');
+    await loadScript(OCR_JS,()=>window.Tesseract);
+    worker=await Tesseract.createWorker('eng',1,{logger:m=>{if(m&&m.status==='recognizing text'&&worker&&worker._pass===1)shotStatus(`<span class="spin"></span>Reading ${esc(worker._name)}… ${Math.round((m.progress||0)*100)}%`);}});
+    let added=0,again=0,bad=0;
+    for(const f of files){
+      let pic;
+      try{pic=await shotLoadImage(f);}catch(e){bad++;continue;}
+      worker._name=files.length>1?`screenshot ${files.indexOf(f)+1} of ${files.length}`:'the screenshot';
+      const r=await shotRead(worker,pic.img);
+      shotPics.push(pic.url);
+      const have=new Set((shotList||[]).map(shotSig));
+      shotList=shotList||[];
+      r.forEach(t=>{if(have.has(shotSig(t))){again++;return;}have.add(shotSig(t));shotList.push(t);added++;});
+    }
+    shotMarkDupes();
+    let note=added?`Found ${added} trade${added===1?'':'s'}${again?` (${again} already in this list)`:''}.`:'I could not find any trades in that picture. Make sure the rows with pair, side, prices and P&amp;L are in view and not cut off, then try again.';
+    if(bad)note+=` ${bad} file${bad===1?'':'s'} could not be opened as an image; save ${bad===1?'it':'them'} as PNG or JPG and try again.`;
+    shotStatus(note);
+    renderShotPreview();
+  }catch(e){
+    console.error(e);
+    shotStatus('<span class="neg">The text reader could not start. It needs an internet connection the first time; check your connection and try again.</span>');
+  }finally{shotBusy=false;if(worker)try{await worker.terminate();}catch(e){}}
+}
+/* read one picture: clean it up, read every word with its position, then re-read the number cells on their own */
+async function shotRead(worker,img){
+  let s=Math.min(3,Math.max(1,3840/img.width));s=Math.min(s,Math.sqrt(16e6/(img.width*img.height)));
+  const W=Math.round(img.width*s),H=Math.round(img.height*s);
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const cx=cv.getContext('2d',{willReadFrequently:true});cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(img,0,0,W,H);
+  const id=cx.getImageData(0,0,W,H),orig=new Uint8ClampedArray(id.data);
+  shotPrepPixels(id);cx.putImageData(id,0,0);
+  worker._pass=1;
+  await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1',user_defined_dpi:'300',tessedit_char_whitelist:''});
+  const res=await worker.recognize(cv);
+  const words=((res.data&&res.data.words)||[]).map(w=>({text:w.text,confidence:w.confidence,bbox:w.bbox}));
+  const lay=shotLayout(words);
+  const colorOf=b=>{let R=0,G=0,n=0;const x0=Math.max(0,Math.floor(b.x0)),x1=Math.min(W,Math.ceil(b.x1)),y0=Math.max(0,Math.floor(b.y0)),y1=Math.min(H,Math.ceil(b.y1));
+    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*W+x)*4,r=orig[i],g=orig[i+1],bb=orig[i+2],mx=Math.max(r,g,bb),mn=Math.min(r,g,bb);if(mx-mn>60){R+=r;G+=g;n++;}}
+    if(n<5)return null;return R>G*1.3?'red':(G>R*1.3?'green':null);};
+  if(!lay.header)return shotPatternDrafts(lay.rows,colorOf);
+  shotStatus(`<span class="spin"></span>Checking the numbers in ${esc(worker._name)}…`);
+  worker._pass=2;
+  await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789.,-+()$€£'});
+  const map=shotMap(lay.header),cols=['volume','openPrice','closePrice','profit','commission','swap','sl','tp'].map(k=>map[k]).filter(Boolean);
+  const pad=Math.round((lay.H||20)*0.6);
+  for(const row of lay.rows)for(const col of cols){
+    const c=row.cells[col];if(!c||!/^[\s\d.,\-+()$€£oOlIi|!fsSBZ]*$/.test(c.text))continue;
+    const x0=Math.max(0,Math.floor(c.bbox.x0-pad)),y0=Math.max(0,Math.floor(c.bbox.y0-pad)),w=Math.min(W,Math.ceil(c.bbox.x1+pad))-x0,h=Math.min(H,Math.ceil(c.bbox.y1+pad))-y0;
+    if(w<4||h<4)continue;
+    const cc=document.createElement('canvas');cc.width=w;cc.height=h;cc.getContext('2d').drawImage(cv,x0,y0,w,h,0,0,w,h);
+    try{const rr=await worker.recognize(cc),txt=String(rr.data.text||'').replace(/\s+/g,'');if(txt)c.reread=txt;}catch(e){}
+  }
+  return shotDrafts(lay,colorOf);
+}
+function shotSig(t){return [t.date,t.time,t.pair,t.dir,t.lots,t.pnl].join('|');}
+function shotMarkDupes(){
+  if(!shotList)return;const j=journal(),have=new Set(j.trades.map(shotSig));
+  shotList.forEach(t=>{
+    const byTicket=t.ticket&&j.trades.some(x=>String(x.notes||'').includes('Ticket '+t.ticket)&&x.pnl===t.pnl&&x.exit===t.exit);
+    const d=have.has(shotSig(t))||byTicket;
+    if(d&&!t.dup)t.on=false;else if(t.on===undefined)t.on=!/^Needs/.test(shotNote({...t,dup:false}).txt);
+    t.dup=d;
+  });
+}
+const SHOT_WHY={unsure:'Hard to read, please check',guessed:'Worked out from prices and P&L',calc:'Worked out from the other values',fixed:'Corrected using the prices and lot size',sign:'Sign corrected using the prices',mismatch:'Does not match the prices and lot size'};
+function shotNote(t){
+  if(t.dup)return {c:'muted',txt:'Already in your journal'};
+  const miss=[];if(!t.date)miss.push('date');if(!t.pair)miss.push('pair');if(!t.dir)miss.push('side');if(t.pnl==null||isNaN(t.pnl))miss.push('P&L');
+  if(miss.length)return {c:'neg',txt:'Needs '+miss.join(', ')};
+  const fees=(t.commission||0)+(t.swap||0),c=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:t.lots}).val,cur=journal().currency;
+  const fixes=[];
+  if(t.was.pnl!=null&&t.flags.pnl)fixes.push(`P&L read as ${t.was.pnl}`);
+  if(t.flags.lots==='calc'||t.flags.lots==='fixed')fixes.push('lot size worked out from P&L');
+  if(t.flags.dir==='guessed')fixes.push('side worked out');
+  if(c!=null){
+    if(Math.abs(c-(t.pnl-fees))<=Math.max(0.02,Math.abs(c)*0.03))return {c:'pos',txt:'Matches prices and lots'+(fixes.length?' ('+fixes.join(', ')+')':'')};
+    return {c:'neg',txt:`Prices and lots give ${money(c+fees,cur,true)}`,use:Math.round((c+fees)*100)/100};
+  }
+  const unsure=Object.keys(t.flags).filter(k=>t.flags[k]==='unsure');
+  if(unsure.length)return {c:'neg',txt:'Check the highlighted values'};
+  return {c:'muted',txt:t.flags.layout?'No column headings found, check the values':'Check against the picture'};
+}
+function renderShotPreview(){
+  const el=$('shotPreview');if(!el)return;
+  if(!shotList||!shotList.length){el.innerHTML=shotList?`<div class="form-actions"><button class="btn" onclick="cancelShot()">Close</button></div>`:'';return;}
+  const inp=(t,i,k,type,extra)=>{const v=t[k]==null||(typeof t[k]==='number'&&isNaN(t[k]))?'':t[k],f=t.flags[k];return `<input id="shot${i}_${k}" ${type==='num'?'type="number" step="any" inputmode="decimal"':`type="${type}"`} class=""${f&&f!=='calc'&&f!=='guessed'?'warn':''}${f==='calc'||f==='guessed'?' soft':''}${extra||''}" value="${esc(v)}" ${f?`title="${esc(SHOT_WHY[f]||'')}"`:''} onchange="shotEdit(${i},'${k}',this.value,this)">`;};
+  const rows=shotList.map((t,i)=>{return `<tr id="shotRow${i}" class="${t.on?'':'off'}">
+    <td><input type="checkbox" id="shotOn${i}" ${t.on?'checked':''} onchange="shotToggle(${i},this.checked)" aria-label="Import this row"></td>
+    <td>${inp(t,i,'date','date')}</td><td>${inp(t,i,'time','time')}</td><td>${inp(t,i,'pair','text',' upper')}</td>
+    <td><select class="${t.flags.dir==='guessed'?'soft':''}${t.dir?'':' warn'}" onchange="shotEdit(${i},'dir',this.value,this)"><option value="" ${t.dir?'':'selected'}>—</option><option value="long" ${t.dir==='long'?'selected':''}>Buy</option><option value="short" ${t.dir==='short'?'selected':''}>Sell</option></select></td>
+    <td>${inp(t,i,'lots','num')}</td><td>${inp(t,i,'entry','num')}</td><td>${inp(t,i,'exit','num')}</td><td>${inp(t,i,'pnl','num')}</td>
+    <td class="shot-note" id="shotNote${i}">${shotNoteHtml(t,i)}</td></tr>`;}).join('');
+  el.innerHTML=`<div class="shot-pics">${shotPics.map(u=>`<img src="${u}" alt="Your screenshot" onclick="shotZoom(this.src)">`).join('')}</div>
+  <div class="section-sub" style="margin:12px 0 8px" id="shotSum"></div>
+  <div class="table-wrap"><table class="shot-table"><thead><tr><th></th><th>Close date</th><th>Time</th><th>Pair</th><th>Side</th><th class="num">Lots</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">Net P&amp;L</th><th>Check</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="form-actions"><button class="btn primary" id="shotGo" onclick="doShotImport()"></button><button class="btn" onclick="cancelShot()">Cancel</button></div><div class="msg" id="shotMsg"></div>`;
+  shotCounts();
+}
+function shotNoteHtml(t,i){const n=shotNote(t);return `<span class="${n.c}">${esc(n.txt)}</span>${n.use!=null?` <button class="btn ghost xs" onclick="shotEdit(${i},'pnl','${n.use}')">Use this</button>`:''}${t.ticket?`<div class="hint">Ticket ${esc(t.ticket)}</div>`:''}`;}
+function shotCounts(){
+  if(!shotList)return;const on=shotList.filter(t=>t.on).length,good=shotList.filter(t=>!t.dup&&shotNote(t).c==='pos').length;
+  const s=$('shotSum');if(s)s.innerHTML=`<b>${good}</b> of ${shotList.length} row${shotList.length===1?'':'s'} check out against their own prices and lot size. Fix anything highlighted, untick rows you don't want, then import. You can paste more screenshots to add them to this list.`;
+  const b=$('shotGo');if(b){b.textContent=`Import ${on} trade${on===1?'':'s'}`;b.disabled=!on;}
+}
+function shotRefresh(i){
+  const t=shotList[i],tr=$('shotRow'+i),cb=$('shotOn'+i),n=$('shotNote'+i);
+  if(tr)tr.className=t.on?'':'off';if(cb)cb.checked=!!t.on;if(n)n.innerHTML=shotNoteHtml(t,i);
+  const p=$('shot'+i+'_pnl');if(p&&document.activeElement!==p)p.value=t.pnl==null?'':t.pnl;
+  shotCounts();
+}
+function shotZoom(src){$('lightboxImg').src=src;$('lightbox').style.display='flex';}
+function shotToggle(i,on){const t=shotList&&shotList[i];if(!t)return;t.on=on;shotRefresh(i);}
+function shotEdit(i,k,v,el){
+  const t=shotList&&shotList[i];if(!t)return;
+  if(['lots','entry','exit','pnl'].includes(k)){const n=v===''?null:parseFloat(v);t[k]=n==null||isNaN(n)?null:n;}
+  else if(k==='pair')t.pair=normSymbol(v);else t[k]=v;
+  delete t.flags[k];delete t.was[k];if(k==='pnl'){delete t.was.pnl;}
+  if(el){el.classList.remove('warn','soft');if(k==='pair')el.value=t.pair;}
+  const p=$('shot'+i+'_pnl');if(k==='pnl'&&p){p.classList.remove('warn','soft');}
+  const was=t.dup;t.dup=false;shotMarkDupes();if(was&&!t.dup)t.on=true;shotRefresh(i);
+}
+function doShotImport(){
+  if(!shotList)return;
+  const j=journal(),have=new Set(j.trades.map(shotSig)),pick=shotList.filter(t=>t.on);
+  const bad=pick.filter(t=>shotNote(t).c==='neg'&&/^Needs/.test(shotNote(t).txt));
+  if(bad.length){$('shotMsg').textContent=`${bad.length} ticked row${bad.length===1?' is':'s are'} missing a date, pair, side or P&L. Fill ${bad.length===1?'it':'them'} in or untick ${bad.length===1?'it':'them'}.`;return;}
+  let added=0,dup=0;
+  pick.forEach(t=>{
+    const tr={id:uid(),date:t.date,time:t.time||'',pair:t.pair,dir:t.dir,strategyId:null,session:'',grade:'',entry:t.entry==null?null:t.entry,sl:t.sl==null?null:t.sl,tp:t.tp==null?null:t.tp,exit:t.exit==null?null:t.exit,lots:t.lots==null?null:t.lots,
+      pnl:Math.round(t.pnl*100)/100,pips:null,riskAmt:null,emotion:'',mistake:'',followedPlan:'',notes:t.ticket?'Ticket '+t.ticket:'',link:'',imgIds:[],createdAt:Date.now(),source:'import'};
+    if(have.has(shotSig(tr))){dup++;return;}have.add(shotSig(tr));j.trades.push(tr);added++;
+  });
+  cancelShot();persist();activeTab='log';logFilters=defaultFilters();renderAll();
+  toast(`Imported ${added} trade${added===1?'':'s'}${dup?` · ${dup} duplicate${dup===1?'':'s'} skipped`:''}`);
+}
+function cancelShot(){shotList=null;shotPics.forEach(u=>{try{URL.revokeObjectURL(u);}catch(e){}});shotPics=[];const a=$('importArea');if(a)a.innerHTML='';}
 
 /* =====================================================================
    BACKUP, PDF, THEME, SIDEBAR
