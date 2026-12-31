@@ -197,7 +197,11 @@ body.dark .seg button.on{background:var(--card);box-shadow:0 0 0 1px var(--borde
 .chart .xh{stroke:var(--muted-foreground);stroke-dasharray:3 3}
 .chart .hdot{stroke:var(--background);stroke-width:2}
 .chart .hdot.up{fill:var(--pos)} .chart .hdot.down{fill:var(--neg)}
-.chart .bar-pos{fill:var(--pos)} .chart .bar-neg{fill:var(--neg)}
+.chart .bar-pos{fill:var(--pos)} .chart .bar-neg{fill:var(--neg)} .chart .bar-be{fill:var(--muted-foreground);opacity:.6}
+.chart .axisline{stroke:var(--border)} .chart .tick{stroke:var(--border)} .chart .axis.zero{fill:var(--foreground)}
+.chart .ref{stroke:var(--muted-foreground);stroke-width:1.5;stroke-dasharray:6 4} .chart .ref-l{fill:var(--muted-foreground);font-size:11px}
+.rdist svg{max-width:100%;height:auto} .rdist .hit{cursor:default}
+.rsum{font-size:12.5px;line-height:1.5;color:var(--muted-foreground);margin:0 0 10px} .rsum b{font-weight:600;color:var(--foreground)} .rsum b.pos{color:var(--pos)} .rsum b.neg{color:var(--neg)}
 .chart .lbl{fill:var(--foreground);font-family:'Geist Mono',monospace;font-size:11px}
 .chart .hit{fill:transparent;cursor:crosshair}
 .tip{position:absolute;pointer-events:none;background:var(--popover);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.12);min-width:150px;opacity:0;transition:opacity .1s;z-index:5;white-space:nowrap}
@@ -960,7 +964,7 @@ function drawEquity(){
 }
 function setEqMode(m){eqMode=m;document.querySelectorAll('#eqSeg button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));drawEquity();}
 let resizeT=null;
-window.addEventListener('resize',()=>{clearTimeout(resizeT);resizeT=setTimeout(()=>{if(activeTab==='dashboard')drawEquity();},120);});
+window.addEventListener('resize',()=>{clearTimeout(resizeT);resizeT=setTimeout(()=>{if(activeTab==='dashboard'){drawEquity();drawRDist();}},120);});
 function moneyShort(v,cur){const a=Math.abs(v);const s=a>=1000?(a/1000).toFixed(1)+'k':a.toFixed(0);return (v<0?'-':(v>0?'+':''))+curSym(cur)+s;}
 function barsHtml(rows,cur,emptyText){
   if(!rows.length)return `<div class="hint">${emptyText||'No data yet.'}</div>`;
@@ -969,15 +973,63 @@ function barsHtml(rows,cur,emptyText){
     const one=!(hasNeg&&hasPos),side=hasNeg&&!hasPos?'l':'r';
     return `<div class="bar-row" title="${esc(r.label)}: ${moneyShort(r.value,cur)} over ${r.n} trade${r.n===1?'':'s'}"><span class="bl">${esc(r.label)}</span><div class="bar-track${one?' one-side':''}"><div class="h l${one&&side==='l'?' on':''}">${neg?`<i style="width:${w}%"></i>`:''}</div><div class="h r${one&&side==='r'?' on':''}">${!neg?`<i style="width:${w}%"></i>`:''}</div></div><span class="bv ${cls(r.value)}">${moneyShort(r.value,cur)}<br><span class="bn">${r.n} trade${r.n===1?'':'s'}</span></span></div>`;}).join('');
 }
-function rHistogram(trades){
-  const rs=trades.map(rMultiple).filter(r=>r!==null);
-  if(!rs.length)return '<div class="hint">Add an entry, stop loss and exit price (or the amount risked) to your trades to see R-multiples.</div>';
-  const bins=[{l:'<-2R',f:r=>r<-2},{l:'-2…-1',f:r=>r>=-2&&r<-1},{l:'-1…0',f:r=>r>=-1&&r<0},{l:'0…1',f:r=>r>=0&&r<1},{l:'1…2',f:r=>r>=1&&r<2},{l:'2…3',f:r=>r>=2&&r<3},{l:'≥3R',f:r=>r>=3}];
-  const counts=bins.map(b=>rs.filter(b.f).length),mx=Math.max(...counts,1);
-  const W=360,H=170,pb=26,pt=16,bw=34,gap=(W-bins.length*bw)/(bins.length+1);
-  let s='';bins.forEach((b,i)=>{const h=(counts[i]/mx)*(H-pb-pt),xx=gap+i*(bw+gap),yy=H-pb-h;
-    s+=`<rect class="${i<3?'bar-neg':'bar-pos'}" x="${xx.toFixed(1)}" y="${yy.toFixed(1)}" width="${bw}" height="${Math.max(h,counts[i]?2:0).toFixed(1)}" rx="4"><title>${b.l}: ${counts[i]} trade(s)</title></rect><text class="lbl" x="${(xx+bw/2).toFixed(1)}" y="${(yy-5).toFixed(1)}" text-anchor="middle">${counts[i]||''}</text><text class="axis" x="${(xx+bw/2).toFixed(1)}" y="${H-8}" text-anchor="middle" style="font-size:10px">${b.l}</text>`;});
-  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${s}</svg></div>`;
+/* R-multiple distribution. Each trade is rounded to the nearest half R (by size, so -0.75 and +0.75 both
+   go to the 1R column), which puts every full stop-out in the -1R column and gives breakeven trades their
+   own grey 0R column. Columns run from -1R (or the worst trade's whole R) to +2R (or the best's), capped at -3R / +5R. */
+const R_LO=-3,R_HI=5;
+function rDistData(trades){
+  const rs=trades.map(rMultiple).filter(r=>r!==null&&isFinite(r));
+  if(!rs.length)return null;
+  const snap=r=>{const a=Math.round(Math.abs(Math.round(r*100)/100)*2)/2;return a===0?0:(r<0?-a:a);};
+  const sn=rs.map(snap),lo=Math.max(R_LO,Math.min(-1,Math.floor(Math.min(...sn)))),hi=Math.min(R_HI,Math.max(2,Math.ceil(Math.max(...sn))));
+  const cols=[];for(let v=lo;v<=hi+1e-9;v+=0.5)cols.push({v,n:0,sum:0});
+  sn.forEach((s,i)=>{const k=Math.round((Math.min(hi,Math.max(lo,s))-lo)*2),c=cols[k];c.n++;c.sum+=rs[i];});
+  cols[0].low=Math.min(...sn)<lo;cols[cols.length-1].high=Math.max(...sn)>hi;
+  const avg=rs.reduce((a,b)=>a+b,0)/rs.length;
+  return {cols,lo,hi,n:rs.length,avg,total:rs.reduce((a,b)=>a+b,0),skipped:trades.length-rs.length};
+}
+function rTxt(v,dec){const s=dec===undefined?(Number.isInteger(v)?String(Math.abs(v)):Math.abs(v).toFixed(1)):Math.abs(v).toFixed(dec);return (v<0?'−':(v>0?'+':''))+s+'R';}
+function rColLabel(c){return c.low?'≤'+rTxt(c.v):(c.high?'≥'+rTxt(c.v):rTxt(c.v));}
+function rColRange(c){return c.low?`${rTxt(c.v+0.25,2)} or worse`:(c.high?`${rTxt(c.v-0.25,2)} or better`:(c.v===0?'−0.25R to +0.25R':`${rTxt(c.v-0.25,2)} to ${rTxt(c.v+0.25,2)}`));}
+function rSummary(d){
+  return `<div class="rsum">Average <b class="${cls(d.avg)}">${rTxt(d.avg,2)}</b> per trade · total <b class="${cls(d.total)}">${rTxt(d.total,1)}</b> over ${d.n} trade${d.n===1?'':'s'}${d.skipped?` · ${d.skipped} without a stop or risk amount not shown`:''}</div>`;
+}
+function rHistSvg(d,W,interactive){
+  const n=d.cols.length,H=W<420?190:210,pl=2,pr=2,pt=30,pb=24,base=H-pb;
+  const slot=(W-pl-pr)/n,bw=Math.min(24,Math.max(5,slot-6)),mx=Math.max(...d.cols.map(c=>c.n),1);
+  const cx=i=>pl+slot*(i+.5),y=k=>base-(k/mx)*(base-pt),every=slot>=15?1:2;
+  let s=`<line class="axisline" x1="${pl}" x2="${W-pr}" y1="${base+.5}" y2="${base+.5}"/>`;
+  d.cols.forEach((c,i)=>{
+    const x0=cx(i)-bw/2,kind=c.v<0?'bar-neg':(c.v>0?'bar-pos':'bar-be'),share=Math.round(c.n/d.n*100);
+    if(c.n){const top=y(c.n),h=base-top,r=Math.min(4,h,bw/2);
+      s+=`<path class="${kind}" d="M${x0.toFixed(1)},${base}V${(top+r).toFixed(1)}Q${x0.toFixed(1)},${top.toFixed(1)} ${(x0+r).toFixed(1)},${top.toFixed(1)}H${(x0+bw-r).toFixed(1)}Q${(x0+bw).toFixed(1)},${top.toFixed(1)} ${(x0+bw).toFixed(1)},${(top+r).toFixed(1)}V${base}Z"/>`;
+      if(slot>=13)s+=`<text class="lbl" x="${cx(i).toFixed(1)}" y="${(top-5).toFixed(1)}" text-anchor="middle" style="font-size:10.5px">${c.n}</text>`;}
+    const whole=Number.isInteger(c.v);
+    if((whole&&c.v%every===0)||c.low||c.high){const t=c.v===0?'0R':rColLabel(c),hw=t.length*3.3;let tx=cx(i),an='middle';
+      if(tx-hw<0){tx=0;an='start';}else if(tx+hw>W){tx=W;an='end';}
+      s+=`<text class="axis${c.v===0?' zero':''}" x="${tx.toFixed(1)}" y="${H-7}" text-anchor="${an}" style="font-size:10.5px">${t}</text>`;}
+    else s+=`<line class="tick" x1="${cx(i).toFixed(1)}" x2="${cx(i).toFixed(1)}" y1="${base+1}" y2="${base+4}"/>`;
+    s+=`<rect class="hit" data-i="${i}" x="${(pl+slot*i).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}"><title>${rColLabel(c)} (${rColRange(c)}): ${c.n} trade${c.n===1?'':'s'}${c.n?`, ${share}%`:''}</title></rect>`;
+  });
+  const av=Math.min(d.hi,Math.max(d.lo,d.avg)),xa=pl+slot*((av-d.lo)*2+.5),lx=Math.min(W-pr-44,Math.max(pl+44,xa));
+  s+=`<line class="ref" x1="${xa.toFixed(1)}" x2="${xa.toFixed(1)}" y1="${pt-10}" y2="${base}"/><text class="lbl ref-l" x="${lx.toFixed(1)}" y="${pt-14}" text-anchor="middle">Avg ${rTxt(d.avg,2)}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">${s}</svg>${interactive?'<div class="tip" id="rTip"></div>':''}`;
+}
+const R_EMPTY='<div class="hint">Add an entry, stop loss and exit price (or the amount risked) to your trades to see R-multiples.</div>';
+/* Static version (report pages and anywhere that is not redrawn on resize). */
+function rHistogram(trades,W){const d=rDistData(trades);if(!d)return R_EMPTY;return rSummary(d)+`<div class="chart rdist">${rHistSvg(d,W||340,false)}</div>`;}
+/* Dashboard version: drawn at the card's real width, with a hover tooltip. */
+let rCtx=null;
+function rDistBox(trades){const d=rDistData(trades);rCtx=d;if(!d)return R_EMPTY;return rSummary(d)+'<div class="chart rdist" id="rChart"></div>';}
+function drawRDist(){
+  const el=$('rChart');if(!el||!rCtx)return;
+  const d=rCtx,W=Math.max(260,el.clientWidth);el.innerHTML=rHistSvg(d,W,true);
+  const tip=$('rTip'),n=d.cols.length,slot=(W-4)/n;
+  const show=ev=>{const i=+ev.target.dataset.i,c=d.cols[i];if(!c)return;
+    tip.innerHTML=`<div class="tt">${c.v===0?'Around breakeven (0R)':rColLabel(c)}</div><div class="tr">Range <b>${rColRange(c)}</b></div><div class="tr">Trades <b>${c.n}${c.n?` · ${Math.round(c.n/d.n*100)}%`:''}</b></div>${c.n?`<div class="tr">Total <b class="${cls(c.sum)}">${rTxt(c.sum,1)}</b></div>`:''}`;
+    tip.classList.add('show');const tw=tip.offsetWidth,xx=2+slot*(i+.5);let left=xx+12;if(left+tw>W)left=xx-tw-12;tip.style.left=Math.max(0,left)+'px';tip.style.top='8px';};
+  el.querySelectorAll('.hit').forEach(h=>{h.addEventListener('pointermove',show);h.addEventListener('pointerdown',show);});
+  el.querySelector('svg').addEventListener('pointerleave',()=>tip.classList.remove('show'));
 }
 
 /* ---- calendar ---- */
@@ -1073,12 +1125,12 @@ function renderDashboard(){
     h+=`<div class="grid2">${card('By strategy','Click a row to see its trades.',groupTable(stratRows,cur,'Strategy','strategy'))}${card('By instrument','Ranked by net P&amp;L. Click a row to filter.',groupTable(pairRows,cur,'Pair','pair'))}</div>
     <div class="grid2">${card('By weekday','Net P&amp;L per day of the week.',barsHtml(wdRows,cur))}${card('By session','Uses the Session field on your trades.',barsHtml(sesRows,cur,'Set a session on your trades to see this.'))}</div>
     <div class="grid3">${card('Long vs short','Do you trade one side better?',`<div class="split">${dirBox('Long',longs)}${dirBox('Short',shorts)}</div>`)}
-    ${card('R-multiple distribution','How many trades ended at each R.',rHistogram(trades))}
+    ${card('R-multiple distribution','Each trade rounded to the nearest ½R. Losses left of 0R, wins right.',rDistBox(trades))}
     ${card('Streaks &amp; risk','',`<div class="kv"><span>Longest win streak</span><b>${st.maxWinStreak}</b></div><div class="kv"><span>Longest loss streak</span><b>${st.maxLossStreak}</b></div><div class="kv"><span>Current streak</span><b class="${st.curStreak.type==='win'?'pos':(st.curStreak.type==='loss'?'neg':'')}">${st.curStreak.type?st.curStreak.len+' '+st.curStreak.type+(st.curStreak.len===1?'':(st.curStreak.type==='loss'?'es':'s')):'—'}</b></div><div class="kv"><span>Max drawdown</span><b class="neg">${money(-st.maxDD,cur)}</b></div><div class="kv"><span>Total R</span><b>${st.totalR===null?'—':fmt(st.totalR,1)+'R'}</b></div>`)}</div>
     <div class="grid2">${card('Mistakes &amp; discipline','What recorded mistakes cost you, worst first.',`${planRows}${mist.length?`<div style="margin-top:12px">${groupTable(mist,cur,'Mistake')}</div>`:'<div class="hint" style="margin-top:10px">Tag mistakes on your trades to see what they cost.</div>'}`)}${card('Emotions','How you felt going in, and how it turned out.',emo.length?groupTable(emo,cur,'Emotion'):'<div class="hint">Record your emotion on trades to see this.</div>')}</div>`;
   }
   $('content').innerHTML=h;
-  drawEquity();
+  drawEquity();drawRDist();
 }
 
 /* =====================================================================
