@@ -262,6 +262,8 @@ td.sym{font-weight:500}
 .pill{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:500;border:1px solid var(--border);text-transform:capitalize}
 .pill.long{color:var(--pos);background:var(--pos-soft);border-color:transparent}
 .pill.short{color:var(--neg);background:var(--neg-soft);border-color:transparent}
+.pill.dup{color:var(--neg);background:var(--neg-soft);border-color:transparent;text-transform:none;cursor:help}
+.dup-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px;padding:8px 12px;border-radius:8px;background:var(--neg-soft);color:var(--neg);font-size:13px}
 .row-actions{display:flex;gap:2px;justify-content:flex-end}
 .detail td{background:color-mix(in srgb,var(--muted) 40%,transparent);white-space:normal}
 .detail-grid{display:grid;grid-template-columns:1.4fr 1fr;gap:20px;padding:6px 2px}
@@ -724,11 +726,11 @@ let state=null, images={};
 let activeTab='dashboard', dashRange='all', calMonth='';
 let logFilters=defaultFilters();
 let editingTradeId=null, editingStrategyId=null, editingNoteId=null;
-let tradeImgs=[], stratImgs=[], formDir='long', pnlAuto=true, pnlWarnAck='';
+let tradeImgs=[], stratImgs=[], formDir='long', pnlAuto=true, pnlWarnAck='', dupWarnAck='';
 let expanded={};
 let quotaWarned=false;
 
-function defaultFilters(){return {q:'',pair:'',strategy:'',dir:'',result:'',from:'',to:'',sort:'new'};}
+function defaultFilters(){return {q:'',pair:'',strategy:'',dir:'',result:'',from:'',to:'',sort:'new',dupes:false};}
 function uid(){return Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-3);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function $(id){return document.getElementById(id);}
@@ -836,12 +838,42 @@ function syncAutoPnl(){
   if(c.val===null)hint.innerHTML=c.why||'Fills in by itself once you enter entry, exit and lot size.';
   else if(pnlAuto)hint.innerHTML='Worked out from the price move and lot size, before commission and swap. Type over it to change it.';
   const mm=pnlMismatch(t,c);hint.classList.toggle('warn',!!mm);
-  const btn=$('saveTradeBtn');if(pnlWarnAck&&(!mm||pnlSig(t)!==pnlWarnAck)){pnlWarnAck='';if(btn&&btn.dataset.anyway){btn.textContent=btn.dataset.label;delete btn.dataset.anyway;}const mg=$('tfMsg');if(mg)mg.textContent='';}
+  const btn=$('saveTradeBtn');if(pnlWarnAck&&(!mm||pnlSig(t)!==pnlWarnAck)){pnlWarnAck='';if(!dupWarnAck)resetSaveBtn();}
   if(mm)hint.innerHTML=`${mm}<button type="button" onclick="useCalcPnl()">Use ${money(c.val,cur,true)}</button>`;
   else if(pnlAuto||c.val===null){}
   else if(t.pnl===null||Math.abs(t.pnl-c.val)>=0.005)hint.innerHTML=`Calculated: ${money(c.val,cur,true)} before commission and swap.<button type="button" onclick="useCalcPnl()">Use this</button>`;
   else hint.innerHTML='Matches the calculated P&amp;L.';
 }
+/* ---- double-entry detection ----
+   Two trades look like the same one when pair, side and date match, the times (if both set) are within 2 minutes,
+   lot sizes match, the entry prices agree, and the exit price or P&L agrees too. Different broker tickets rule it out. */
+function nearPrice(a,b){if(a==null||b==null)return null;return Math.abs(a-b)<=Math.max(Math.abs(a),Math.abs(b))*0.00002+1e-9;}
+function tmin(s){const m=/^(\d{1,2}):(\d{2})/.exec(s||'');return m?(+m[1])*60+(+m[2]):null;}
+function ticketOf(t){const m=/ticket\s*#?\s*(\w+)/i.exec(t.notes||'');return m?m[1]:null;}
+function sameTrade(a,b){
+  if(!a||!b||a.id===b.id)return false;
+  if(a.pair!==b.pair||a.dir!==b.dir||a.date!==b.date)return false;
+  const ta=tmin(a.time),tb=tmin(b.time);if(ta!=null&&tb!=null&&Math.abs(ta-tb)>2)return false;
+  const ka=ticketOf(a),kb=ticketOf(b);if(ka&&kb&&ka!==kb)return false;
+  if(a.lots!=null&&b.lots!=null&&Math.abs(a.lots-b.lots)>1e-9)return false;
+  const pnlSame=a.pnl!=null&&b.pnl!=null&&Math.abs(a.pnl-b.pnl)<=Math.max(0.05,0.02*Math.max(Math.abs(a.pnl),Math.abs(b.pnl)));
+  const en=nearPrice(a.entry,b.entry),ex=nearPrice(a.exit,b.exit);
+  if(en===false)return false;
+  if(en===true)return ex===true||(ex===null&&pnlSame)||(ex===false&&pnlSame&&Math.abs(a.pnl-b.pnl)<0.005);
+  return pnlSame&&Math.abs(a.pnl-b.pnl)<0.005&&ex!==false;
+}
+function findDupe(t,trades){return trades.find(x=>sameTrade(t,x))||null;}
+function dupeMap(trades){
+  const by={},out={};
+  trades.forEach(t=>{const k=t.pair+'|'+t.dir+'|'+t.date;(by[k]=by[k]||[]).push(t);});
+  Object.values(by).forEach(g=>{if(g.length<2)return;for(let i=0;i<g.length;i++)for(let k=i+1;k<g.length;k++)if(sameTrade(g[i],g[k])){(out[g[i].id]=out[g[i].id]||[]).push(g[k]);(out[g[k].id]=out[g[k].id]||[]).push(g[i]);}});
+  return out;
+}
+function dupeLabel(x){return `${x.date}${x.time?' '+x.time:''} ${x.pair} ${x.dir}, ${fmtPrice(x.entry)} to ${fmtPrice(x.exit)}, ${x.lots==null?'no lots':x.lots+' lot'}, ${money(x.pnl,journal().currency,true)}`;}
+function formTrade(){return {...readTradeInputs(),id:editingTradeId||'__new',date:$('tfDate')?$('tfDate').value:'',time:$('tfTime')?$('tfTime').value:'',notes:$('tfNotes')?$('tfNotes').value:''};}
+function formSig(t){return [t.date,t.time,t.pair,t.dir,t.entry,t.exit,t.lots,t.pnl].join('|');}
+function armSaveBtn(){const b=$('saveTradeBtn');if(b&&!b.dataset.anyway){b.dataset.label=b.textContent;b.dataset.anyway='1';b.textContent='Save anyway';}}
+function resetSaveBtn(){const b=$('saveTradeBtn');if(b&&b.dataset.anyway){b.textContent=b.dataset.label;delete b.dataset.anyway;}const mg=$('tfMsg');if(mg)mg.textContent='';}
 function pipInfo(t){
   if(t.pips!=null)return {val:t.pips,unit:'pips',est:false};
   if(t.entry==null||t.exit==null)return null;
@@ -1355,7 +1387,10 @@ function updateTradePreview(){
   const el=$('tradePreview');if(!el)return;
   const t=readTradeInputs(),cur=journal().currency,r=rMultiple({...t,pnl:t.pnl||0}),rr=plannedRR(t),p=pipInfo(t);
   let result='—',c='';if(t.pnl!==null){result=t.pnl>0?'Win':(t.pnl<0?'Loss':'Breakeven');c=cls(t.pnl);}
-  const warn=(t.entry!=null&&t.sl!=null&&((t.dir==='long'&&t.sl>=t.entry)||(t.dir==='short'&&t.sl<=t.entry)))?'<div class="pv" style="border-color:var(--neg)"><div class="t">Check</div><div class="v neg" style="font-size:12.5px">Stop loss is on the wrong side of entry</div></div>':'';
+  let warn=(t.entry!=null&&t.sl!=null&&((t.dir==='long'&&t.sl>=t.entry)||(t.dir==='short'&&t.sl<=t.entry)))?'<div class="pv" style="border-color:var(--neg)"><div class="t">Check</div><div class="v neg" style="font-size:12.5px">Stop loss is on the wrong side of entry</div></div>':'';
+  {const ft=formTrade(),d=ft.pair&&ft.pnl!==null?findDupe(ft,journal().trades):null;
+   if(dupWarnAck&&(!d||formSig(ft)!==dupWarnAck)){dupWarnAck='';if(!pnlWarnAck)resetSaveBtn();}
+   if(d)warn+=`<div class="pv" id="dupWarn" style="border-color:var(--neg)"><div class="t">Possible double entry</div><div class="v neg" style="font-size:12.5px">Looks like a trade you already saved: ${esc(dupeLabel(d))}</div></div>`;}
   const lg=t.dir!=='short',mx=[];
   if($('tfMae'))$('tfMae').placeholder=lg?'Lowest price while open':'Highest price while open';
   if($('tfMfe'))$('tfMfe').placeholder=lg?'Highest price while open':'Lowest price while open';
@@ -1373,7 +1408,7 @@ function renderAddForm(){
   const j=journal();let t=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
   if(editingTradeId&&!t)editingTradeId=null;
   if(t)formDir=t.dir;
-  pnlWarnAck='';
+  pnlWarnAck='';dupWarnAck='';
   pnlAuto=!t||t.pnl==null||(()=>{const c=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:t.lots});return c.val!==null&&Math.abs(c.val-t.pnl)<0.005;})();
   const v=(k,d)=>t&&t[k]!=null?esc(t[k]):(d===undefined?'':d);
   const L=(txt,opt)=>`<label>${txt}${opt?' <span class="opt">(optional)</span>':''}</label>`;
@@ -1383,8 +1418,8 @@ function renderAddForm(){
     ${t?`<div class="edit-banner">${icon('edit')}<span>Editing the ${esc(t.pair)} ${esc(t.dir)} from ${esc(t.date)}. Statistics update when you save.</span></div>`:''}
     <div class="sec-label">Trade<small>What you traded and when.</small></div>
     <div class="form-grid">
-      <div class="field"><label for="tfDate">Date</label><input type="date" id="tfDate" value="${v('date',todayStr())}"></div>
-      <div class="field"><label for="tfTime">Entry time <span class="opt">(optional)</span></label><input type="time" id="tfTime" value="${v('time')}"></div>
+      <div class="field"><label for="tfDate">Date</label><input type="date" id="tfDate" value="${v('date',todayStr())}" onchange="updateTradePreview()"></div>
+      <div class="field"><label for="tfTime">Entry time <span class="opt">(optional)</span></label><input type="time" id="tfTime" value="${v('time')}" onchange="updateTradePreview()"></div>
       <div class="field"><label for="tfPair">Pair or instrument</label><input id="tfPair" class="upper" list="pairList" autocomplete="off" autocapitalize="characters" placeholder="e.g. XAUUSD, EURUSD" value="${v('pair','XAUUSD')}" oninput="updateTradePreview()"></div>
       <div class="field"><label>Direction</label><div class="seg dir-seg" id="dirSeg"><button type="button" data-d="long" class="${formDir==='long'?'on long':''}" onclick="setDir('long')">Long / Buy</button><button type="button" data-d="short" class="${formDir==='short'?'on short':''}" onclick="setDir('short')">Short / Sell</button></div></div>
       <div class="field"><label for="tfStrategy">Strategy</label><select id="tfStrategy"><option value="">None</option>${j.strategies.map(s=>`<option value="${s.id}" ${t&&t.strategyId===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
@@ -1434,8 +1469,10 @@ function saveTrade(){
   const date=$('tfDate').value,pair=normSymbol($('tfPair').value),pnl=num('tfPnl');
   if(!date||!pair||pnl===null){msg('Date, pair and net P&L are required.');return;}
   {const ti=readTradeInputs(),mm=pnlMismatch(ti,calcPnl(ti)),btn=$('saveTradeBtn');
-   if(mm&&pnlSig(ti)!==pnlWarnAck){pnlWarnAck=pnlSig(ti);msg("The P&L doesn't match the prices and lot size (see the note under Net P&L). Fix it, or press Save anyway to keep it.");if(btn){btn.dataset.label=btn.textContent;btn.dataset.anyway='1';btn.textContent='Save anyway';}const h=$('tfPnlHint');if(h)h.scrollIntoView({block:'center',behavior:'smooth'});return;}}
-  pnlWarnAck='';
+   if(mm&&pnlSig(ti)!==pnlWarnAck){pnlWarnAck=pnlSig(ti);msg("The P&L doesn't match the prices and lot size (see the note under Net P&L). Fix it, or press Save anyway to keep it.");armSaveBtn();const h=$('tfPnlHint');if(h)h.scrollIntoView({block:'center',behavior:'smooth'});return;}}
+  {const ft=formTrade(),d=findDupe(ft,j.trades);
+   if(d&&formSig(ft)!==dupWarnAck){dupWarnAck=formSig(ft);msg(`This looks like a trade you already saved (${dupeLabel(d)}). Press Save anyway if it's a separate trade.`);armSaveBtn();const w=$('dupWarn');if(w)w.scrollIntoView({block:'center',behavior:'smooth'});return;}}
+  pnlWarnAck='';dupWarnAck='';
   const old=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
   const t={id:old?old.id:uid(),date,time:$('tfTime').value||'',pair,dir:formDir,strategyId:$('tfStrategy').value||null,session:$('tfSession').value,grade:$('tfGrade').value,
     entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),
@@ -1467,6 +1504,7 @@ function filteredLog(j){
     if(f.dir&&t.dir!==f.dir)return false;
     if(f.result){const r=t.pnl>0?'win':(t.pnl<0?'loss':'be');if(r!==f.result)return false;}
     if(f.from&&t.date<f.from)return false;if(f.to&&t.date>f.to)return false;
+    if(f.dupes&&!(f._dm&&f._dm[t.id]))return false;
     return true;});
   if(f.sort==='new')arr.sort((a,b)=>cmpTrade(b,a));else if(f.sort==='old')arr.sort(cmpTrade);else if(f.sort==='best')arr.sort((a,b)=>b.pnl-a.pnl);else if(f.sort==='worst')arr.sort((a,b)=>a.pnl-b.pnl);
   return arr;
@@ -1477,14 +1515,16 @@ function detailRow(j,t){
   return `<tr class="detail"><td colspan="12"><div class="detail-grid"><div><h5>Notes</h5><p>${t.notes?esc(t.notes):'<span class="dim">No notes.</span>'}</p>${t.link?`<h5>Chart</h5><p>${safeLink?`<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">${esc(t.link)}</a>`:esc(t.link)}</p>`:''}${imgs?`<div class="thumbs">${imgs}</div>`:''}</div><div><h5>Plan &amp; discipline</h5><p>Strategy: ${esc(stratName(j,t.strategyId))}<br>Stop loss: ${fmtPrice(t.sl)} · Take profit: ${fmtPrice(t.tp)} · Planned R:R: ${rr===null?'—':'1 : '+fmt(rr,2)}${t.maePrice!=null||t.mfePrice!=null?`<br>Went against: ${excursionText(t,'mae')}${t.maePrice!=null?' (worst '+fmtPrice(t.maePrice)+')':''} · Went for: ${excursionText(t,'mfe')}${t.mfePrice!=null?' (best '+fmtPrice(t.mfePrice)+')':''}`:''}<br>Lots: ${t.lots==null?'—':fmt(t.lots,2)} · Risked: ${t.riskAmt==null?'—':money(t.riskAmt,j.currency)} · Session: ${esc(t.session||'—')}<br>Emotion: ${esc(t.emotion||'—')} · Mistake: ${esc(t.mistake||'—')}<br>Followed plan: ${t.followedPlan==='yes'?'Yes':(t.followedPlan==='no'?'No':'—')}${t.grade?' · Grade: '+esc(t.grade):''}</p></div></div></td></tr>`;
 }
 function logTableHtml(j){
+  const dm=dupeMap(j.trades),nd=Object.keys(dm).length;logFilters._dm=dm;
   const cur=j.currency,arr=filteredLog(j);
-  if(!arr.length)return `<div class="card"><div class="empty" style="padding:40px 20px"><h2>No trades match</h2><p>Try clearing some filters.</p><div class="actions"><button class="btn" onclick="resetFilters()">Clear filters</button></div></div></div>`;
+  const dupBar=nd?`<div class="dup-bar print-hide"><span>${nd} trades look like double entries of each other. Check them and delete the extra copy.</span><button class="btn small" onclick="setFilter('dupes',${logFilters.dupes?'false':'true'})">${logFilters.dupes?'Show all trades':'Show only these'}</button></div>`:'';
+  if(!arr.length)return dupBar+`<div class="card"><div class="empty" style="padding:40px 20px"><h2>No trades match</h2><p>Try clearing some filters.</p><div class="actions"><button class="btn" onclick="resetFilters()">Clear filters</button></div></div></div>`;
   const st=computeStats(arr,0);
   const rows=arr.map(t=>{
     const r=rMultiple(t),p=pipInfo(t),open=expanded[t.id];
-    return `<tr class="trow"><td class="mono c-date">${esc(t.date)}${t.time?`<br><span class="dim" style="font-size:12px"> ${esc(t.time)}</span>`:''}</td><td class="sym c-sym">${esc(t.pair)} <span class="pill ${t.dir==='short'?'short':'long'} tbl-mobile-meta">${t.dir==='short'?'short':'long'}</span></td><td class="hide-m"><span class="pill ${t.dir==='short'?'short':'long'}">${t.dir==='short'?'short':'long'}</span></td><td class="hide-m">${esc(stratName(j,t.strategyId))}</td><td class="num hide-m">${fmtPrice(t.entry)}</td><td class="num hide-m">${fmtPrice(t.exit)}</td><td class="num hide-m">${t.lots==null?'—':fmt(t.lots,2)}</td><td class="num hide-m">${pipsText(p)}</td><td class="num c-r">${r===null?'':fmt(r,2)+'R'}</td><td class="num c-pnl ${cls(t.pnl)}">${money(t.pnl,cur,true)}</td><td class="hide-m">${t.grade?`<span class="pill">${esc(t.grade)}</span>`:''}</td><td class="c-act"><div class="row-actions"><button class="btn ghost xs" onclick="toggleTrade('${t.id}')" aria-expanded="${open?'true':'false'}">${open?'Hide':'Details'}</button><button class="btn ghost xs" onclick="editTrade('${t.id}')">Edit</button><button class="btn ghost xs danger" onclick="deleteTrade('${t.id}')">Delete</button></div></td></tr>`+(open?detailRow(j,t):'');
+    return `<tr class="trow"><td class="mono c-date">${esc(t.date)}${t.time?`<br><span class="dim" style="font-size:12px"> ${esc(t.time)}</span>`:''}</td><td class="sym c-sym">${esc(t.pair)}${dm[t.id]?` <span class="pill dup" title="${esc('Looks the same as: '+dm[t.id].map(dupeLabel).join('; '))}">Possible double entry</span>`:''} <span class="pill ${t.dir==='short'?'short':'long'} tbl-mobile-meta">${t.dir==='short'?'short':'long'}</span></td><td class="hide-m"><span class="pill ${t.dir==='short'?'short':'long'}">${t.dir==='short'?'short':'long'}</span></td><td class="hide-m">${esc(stratName(j,t.strategyId))}</td><td class="num hide-m">${fmtPrice(t.entry)}</td><td class="num hide-m">${fmtPrice(t.exit)}</td><td class="num hide-m">${t.lots==null?'—':fmt(t.lots,2)}</td><td class="num hide-m">${pipsText(p)}</td><td class="num c-r">${r===null?'':fmt(r,2)+'R'}</td><td class="num c-pnl ${cls(t.pnl)}">${money(t.pnl,cur,true)}</td><td class="hide-m">${t.grade?`<span class="pill">${esc(t.grade)}</span>`:''}</td><td class="c-act"><div class="row-actions"><button class="btn ghost xs" onclick="toggleTrade('${t.id}')" aria-expanded="${open?'true':'false'}">${open?'Hide':'Details'}</button><button class="btn ghost xs" onclick="editTrade('${t.id}')">Edit</button><button class="btn ghost xs danger" onclick="deleteTrade('${t.id}')">Delete</button></div></td></tr>`+(open?detailRow(j,t):'');
   }).join('');
-  return `<div class="section-sub" style="margin:0 0 10px">${st.n} trade${st.n===1?'':'s'} · net <b class="mono ${cls(st.net)}">${money(st.net,cur,true)}</b> · ${st.winRate.toFixed(0)}% win · PF ${pfText(st.pf)}</div><div class="table-wrap"><table class="log-table"><thead><tr><th>Date</th><th>Pair</th><th>Side</th><th>Strategy</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">Lots</th><th class="num">Pips</th><th class="num">R</th><th class="num">P&amp;L</th><th>Grade</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return dupBar+`<div class="section-sub" style="margin:0 0 10px">${st.n} trade${st.n===1?'':'s'} · net <b class="mono ${cls(st.net)}">${money(st.net,cur,true)}</b> · ${st.winRate.toFixed(0)}% win · PF ${pfText(st.pf)}</div><div class="table-wrap"><table class="log-table"><thead><tr><th>Date</th><th>Pair</th><th>Side</th><th>Strategy</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">Lots</th><th class="num">Pips</th><th class="num">R</th><th class="num">P&amp;L</th><th>Grade</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function refreshLog(){const el=$('logResults');if(el)el.innerHTML=logTableHtml(journal());}
 function renderLog(){
