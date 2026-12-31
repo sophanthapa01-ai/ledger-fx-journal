@@ -789,7 +789,7 @@ function dowIdx(str){return (new Date(str+'T12:00:00Z').getUTCDay()+6)%7;} // Mo
 function normSymbol(s){return String(s||'').trim().toUpperCase().replace(/[\/\s]/g,'').split(/[._#]/)[0];}
 function cmpTrade(a,b){return ((a.date||'')+' '+(a.time||'00:00')).localeCompare((b.date||'')+' '+(b.time||'00:00'))||((a.createdAt||0)-(b.createdAt||0));}
 function stratName(j,id){const s=j.strategies.find(x=>x.id===id);return s?s.name:'Unassigned';}
-function toast(t){const el=$('toast');el.textContent=t;el.classList.add('show');clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.remove('show'),2600);}
+function toast(t,ms){const el=$('toast');el.textContent=t;el.classList.add('show');clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.remove('show'),ms||2600);}
 
 function rMultiple(t){
   if(t.entry!=null&&t.sl!=null&&t.exit!=null){
@@ -823,7 +823,34 @@ function commRate(j){
   j=j||journal();const v=lsGet('fxj_comm_'+j.id);
   if(v!==null&&v!==''&&!isNaN(parseFloat(v)))return Math.max(0,parseFloat(v));
   const last=[...j.trades].filter(t=>t.commRate!=null).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))[0];
-  return last?Number(last.commRate)||0:0;
+  return last?Number(last.commRate)||0:COMM_DEFAULT;
+}
+const COMM_DEFAULT=7; // round turn per lot, the rate the user confirmed on 2026-12-31; each journal can change it
+/* One-time deduction for trades saved before commission existed. Runs in the app when cloud data loads.
+   A trade is changed once: it gets commission, commRate, pnlBeforeComm and commBackfill, so it is never
+   deducted again, and Undo puts the old P&L back. Trades with a commission already (broker column, form) are skipped. */
+const COMM_BACKFILL_BEFORE=Date.parse('2027-01-01T00:00:00Z');
+function commBackfill(){
+  let n=0,tot=0;
+  Object.values(state.journals).forEach(j=>{
+    if(j.demo)return;const r=commRate(j);if(!(r>0))return;
+    j.trades.forEach(t=>{
+      if(t.commission!=null||t.commUndone||!(t.lots>0)||(t.createdAt||0)>=COMM_BACKFILL_BEFORE)return;
+      const c=Math.round(r*t.lots*100)/100;
+      t.pnlBeforeComm=t.pnl;t.commission=c;t.commRate=r;t.commBackfill='2026-12-31';t.pnl=Math.round((t.pnl-c)*100)/100;n++;tot+=c;
+    });
+  });
+  if(n){persist();setTimeout(()=>toast(`Commission taken off ${n} earlier trade${n===1?'':'s'} (${money(-tot,journal().currency)} in total). Undo it under Account settings.`,9000),400);}
+  return {n,tot:Math.round(tot*100)/100};
+}
+function commOnImport(t,j){if(t.commission!=null||!(t.lots>0))return 0;const c=autoComm(t.lots,j);if(c===null)return 0;t.pnlBeforeComm=t.pnl;t.commission=c;t.commRate=commRate(j);t.pnl=Math.round((t.pnl-c)*100)/100;return 1;}
+function commBackfilled(j){return j.trades.filter(t=>t.commBackfill&&t.pnlBeforeComm!=null);}
+function undoCommBackfill(){
+  const j=journal(),list=commBackfilled(j);if(!list.length)return;
+  const tot=list.reduce((s,t)=>s+(t.commission||0),0);
+  if(!confirm(`Put back the P&L of ${list.length} trade${list.length===1?'':'s'} as it was before commission was taken off (${money(tot,j.currency)} in total)?`))return;
+  list.forEach(t=>{t.pnl=t.pnlBeforeComm;delete t.pnlBeforeComm;delete t.commission;delete t.commRate;delete t.commBackfill;t.commUndone=true;});
+  persist();renderAll();toast('Commission put back on '+list.length+' trade'+(list.length===1?'':'s'));
 }
 function setCommRate(v){const n=parseFloat(v);lsSet('fxj_comm_'+journal().id,isNaN(n)||n<0?'0':String(n));renderSidebar();if(activeTab==='add')updateTradePreview();}
 function autoComm(lots,j){const r=commRate(j);return r>0&&lots>0?Math.round(r*lots*100)/100:null;}
@@ -1095,7 +1122,7 @@ function renderSidebar(){
     <div class="sb-field"><label for="sbType">Account type</label><select id="sbType" onchange="updateJournal('type',this.value)">${['Live','Demo','Prop firm','Backtest'].map(t=>`<option ${j.type===t?'selected':''}>${t}</option>`).join('')}</select></div>
     <div class="sb-field"><label for="sbCur">Currency</label><input id="sbCur" class="upper" value="${esc(j.currency)}" maxlength="5" onchange="updateJournal('currency',this.value)"></div>
     <div class="sb-field"><label for="sbBal">Starting balance</label><input id="sbBal" type="number" step="any" inputmode="decimal" value="${j.startBalance}" onchange="updateJournal('startBalance',this.value)"><div class="sb-note">Used for return %, the equity curve and drawdown.</div></div>
-    <div class="sb-field"><label for="sbComm">Commission per lot</label><input id="sbComm" type="number" step="any" min="0" inputmode="decimal" value="${commRate(j)||''}" placeholder="e.g. 7" onchange="setCommRate(this.value)"><div class="sb-note">Round turn, in ${esc(j.currency)}. Taken off the P&amp;L the journal works out for new trades. Imports keep the broker's own commission.</div>${(()=>{const n=pastCommCandidates(j).length;return n?`<button class="btn small" style="margin-top:6px" onclick="applyCommPast()">Apply to ${n} past trade${n===1?'':'s'}</button>`:'';})()}</div>`;
+    <div class="sb-field"><label for="sbComm">Commission per lot</label><input id="sbComm" type="number" step="any" min="0" inputmode="decimal" value="${commRate(j)||''}" placeholder="e.g. 7" onchange="setCommRate(this.value)"><div class="sb-note">Round turn, in ${esc(j.currency)}. Taken off the P&amp;L the journal works out for new trades. Imports use the broker's commission column, or this rate when there isn't one.</div>${(()=>{const n=pastCommCandidates(j).length;const b=commBackfilled(j),bt=b.reduce((s,t)=>s+(t.commission||0),0);return (n?`<button class="btn small" style="margin-top:6px" onclick="applyCommPast()">Apply to ${n} past trade${n===1?'':'s'}</button>`:'')+(b.length?`<div class="sb-note" style="margin-top:6px">Taken off ${b.length} earlier trade${b.length===1?'':'s'} (${money(-bt,j.currency)}). <a href="#" onclick="undoCommBackfill();return false">Undo</a></div>`:'');})()}</div>`;
   renderSyncInfo();
 }
 function accountBalance(j){return j.startBalance+j.trades.reduce((s,t)=>s+t.pnl,0);}
@@ -1505,7 +1532,7 @@ function saveTrade(){
   pnlWarnAck='';dupWarnAck='';
   const old=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
   const t={id:old?old.id:uid(),date,time:$('tfTime').value||'',pair,dir:formDir,strategyId:$('tfStrategy').value||null,session:$('tfSession').value,grade:$('tfGrade').value,
-    entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),commission:num('tfComm'),commRate:commAuto&&num('tfComm')!=null?commRate(j):(old&&old.commRate!=null&&num('tfComm')===old.commission?old.commRate:null),
+    entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),commission:num('tfComm')??0,commRate:commAuto&&num('tfComm')!=null?commRate(j):(old&&old.commRate!=null&&num('tfComm')===old.commission?old.commRate:null),
     emotion:$('tfEmotion').value,mistake:$('tfMistake').value,followedPlan:$('tfPlan').value,notes:$('tfNotes').value.trim(),link:$('tfLink').value.trim(),
     imgIds:tradeImgs.filter(id=>images[id]),createdAt:old?old.createdAt:Date.now()};
   if(old)j.trades[j.trades.indexOf(old)]=t;else j.trades.push(t);
@@ -1739,7 +1766,7 @@ function extractImport(row){
   const use=(importDateBy==='open'?(o||c):(c||o));if(!use||!use.date)return null;
   const n=k=>{if(!m[k])return null;const v=cleanNum(row[m[k]]);return isNaN(v)||v===0&&(k==='sl'||k==='tp')?null:v;};
   return {id:uid(),date:use.date,time:use.time,pair,dir,strategyId:null,session:'',grade:'',entry:n('openPrice'),sl:n('sl'),tp:n('tp'),exit:n('closePrice'),lots:n('volume'),
-    pnl:Math.round((profit+comm+swap)*100)/100,pips:null,riskAmt:null,emotion:'',mistake:'',followedPlan:'',notes:'',link:'',imgIds:[],createdAt:Date.now(),source:'import'};
+    pnl:Math.round((profit+comm+swap)*100)/100,commission:m.commission?Math.round(-comm*100)/100:null,pips:null,riskAmt:null,emotion:'',mistake:'',followedPlan:'',notes:'',link:'',imgIds:[],createdAt:Date.now(),source:'import'};
 }
 function updateImportMap(k,v){importMap[k]=v;renderImportPreview();}
 function setImportDateBy(v){importDateBy=v;renderImportPreview();}
@@ -1764,10 +1791,10 @@ function doImport(){
   if(!importRows)return;
   const j=journal(),all=importRows.map(extractImport),ok=all.filter(Boolean);
   if(!ok.length){$('importMsg').textContent='No readable trades — check the Symbol, Type and Profit columns.';return;}
-  const sig=t=>[t.date,t.time,t.pair,t.dir,t.lots,t.pnl].join('|'),have=new Set(j.trades.map(sig));let added=0,dup=0;
-  ok.forEach(t=>{if(have.has(sig(t))){dup++;return;}have.add(sig(t));j.trades.push(t);added++;});
+  const sig=t=>[t.date,t.time,t.pair,t.dir,t.lots,t.pnlBeforeComm??t.pnl].join('|'),have=new Set(j.trades.map(sig));let added=0,dup=0,cm=0;
+  ok.forEach(t=>{if(have.has(sig(t))){dup++;return;}have.add(sig(t));cm+=commOnImport(t,j);j.trades.push(t);added++;});
   importRows=null;importHeaders=[];importMap={};persist();activeTab='log';logFilters=defaultFilters();renderAll();
-  toast(`Imported ${added} trade${added===1?'':'s'}${dup?` · ${dup} duplicate${dup===1?'':'s'} skipped`:''}${all.length-ok.length?` · ${all.length-ok.length} rows ignored`:''}`);
+  toast(`Imported ${added} trade${added===1?'':'s'}${dup?` · ${dup} duplicate${dup===1?'':'s'} skipped`:''}${all.length-ok.length?` · ${all.length-ok.length} rows ignored`:''}${cm?` · commission taken off ${cm} at ${money(commRate(j),j.currency)}/lot`:''}`,cm?6000:0);
 }
 function cancelImport(){shotList=null;importRows=null;importHeaders=[];importMap={};const a=$('importArea');if(a)a.innerHTML='';const f=$('importFile');if(f)f.value='';}
 
@@ -2161,14 +2188,14 @@ function doShotImport(){
   const j=journal(),pick=shotList.filter(t=>t.on&&!t.dup);
   const bad=pick.filter(t=>shotNote(t).c==='neg'&&/^Needs/.test(shotNote(t).txt));
   if(bad.length){$('shotMsg').textContent=`${bad.length} ticked row${bad.length===1?' is':'s are'} missing a date, pair, side or P&L. Fill ${bad.length===1?'it':'them'} in or untick ${bad.length===1?'it':'them'}.`;return;}
-  let added=0,dup=0;
+  let added=0,dup=0,cm=0;
   pick.forEach(t=>{
     const tr={id:uid(),date:t.date,time:t.time||'',pair:t.pair,dir:t.dir,strategyId:null,session:'',grade:'',entry:t.entry==null?null:t.entry,sl:t.sl==null?null:t.sl,tp:t.tp==null?null:t.tp,exit:t.exit==null?null:t.exit,lots:t.lots==null?null:t.lots,
-      pnl:Math.round(t.pnl*100)/100,pips:null,riskAmt:null,emotion:'',mistake:'',followedPlan:'',notes:t.ticket?'Ticket '+t.ticket:'',link:'',imgIds:[],createdAt:Date.now(),source:'import'};
-    if(shotFindDupe(t,j.trades)){dup++;return;}j.trades.push(tr);added++;
+      pnl:Math.round(t.pnl*100)/100,commission:t.commission!=null&&!isNaN(t.commission)?Math.round(-t.commission*100)/100:null,pips:null,riskAmt:null,emotion:'',mistake:'',followedPlan:'',notes:t.ticket?'Ticket '+t.ticket:'',link:'',imgIds:[],createdAt:Date.now(),source:'import'};
+    if(shotFindDupe(t,j.trades)){dup++;return;}cm+=commOnImport(tr,j);j.trades.push(tr);added++;
   });
   cancelShot();persist();activeTab='log';logFilters=defaultFilters();renderAll();
-  toast(`Imported ${added} trade${added===1?'':'s'}${dup?` · ${dup} duplicate${dup===1?'':'s'} skipped`:''}`);
+  toast(`Imported ${added} trade${added===1?'':'s'}${dup?` · ${dup} duplicate${dup===1?'':'s'} skipped`:''}${cm?` · commission taken off ${cm} at ${money(commRate(j),j.currency)}/lot`:''}`,cm?6000:0);
 }
 function cancelShot(){shotList=null;shotPics.forEach(u=>{try{URL.revokeObjectURL(u);}catch(e){}});shotPics=[];const a=$('importArea');if(a)a.innerHTML='';}
 
@@ -2749,7 +2776,7 @@ async function reloadFromCloud(){
 async function applyCloudData(d){
   state={activeJournalId:lsGet(ACTIVE_PREFIX+cloud.user.id)||'',journals:d.journals};images=d.images;
   if(!Object.keys(state.journals).length){const j=newJournal('Main Journal');state.journals[j.id]=j;}
-  sanitize();resetTransient();renderAll();
+  sanitize();resetTransient();commBackfill();renderAll();
 }
 async function enterCloud(user){
   if(cloud.entering)return;cloud.entering=true;
