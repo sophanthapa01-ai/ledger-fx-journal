@@ -726,7 +726,7 @@ let state=null, images={};
 let activeTab='dashboard', dashRange='all', calMonth='';
 let logFilters=defaultFilters();
 let editingTradeId=null, editingStrategyId=null, editingNoteId=null;
-let tradeImgs=[], stratImgs=[], formDir='long', pnlAuto=true, pnlWarnAck='', dupWarnAck='';
+let tradeImgs=[], stratImgs=[], formDir='long', pnlAuto=true, commAuto=true, pnlWarnAck='', dupWarnAck='';
 let expanded={};
 let quotaWarned=false;
 
@@ -816,6 +816,30 @@ function calcPnl(t){
   if(v===null)return {val:null,why:`Working out ${esc(p)} in ${esc(acc)} needs the ${esc(quote)}/${esc(acc)} rate, so type the P&L yourself.`};
   return {val:Math.round(v*100)/100,size,base,quote,acc};
 }
+/* ---- commission ----
+   One round-turn rate per lot for each journal. It is kept in this browser and on every trade saved with it
+   (trade.commRate, in the trade's extra data), so another device picks the rate up from the newest such trade. */
+function commRate(j){
+  j=j||journal();const v=lsGet('fxj_comm_'+j.id);
+  if(v!==null&&v!==''&&!isNaN(parseFloat(v)))return Math.max(0,parseFloat(v));
+  const last=[...j.trades].filter(t=>t.commRate!=null).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))[0];
+  return last?Number(last.commRate)||0:0;
+}
+function setCommRate(v){const n=parseFloat(v);lsSet('fxj_comm_'+journal().id,isNaN(n)||n<0?'0':String(n));renderSidebar();if(activeTab==='add')updateTradePreview();}
+function autoComm(lots,j){const r=commRate(j);return r>0&&lots>0?Math.round(r*lots*100)/100:null;}
+function pastCommCandidates(j){
+  const r=commRate(j);if(!(r>0))return [];
+  return j.trades.filter(t=>t.commission==null&&t.lots>0&&t.source!=='import'&&(()=>{const c=calcPnl(t);return c.val!==null&&Math.abs(c.val-t.pnl)<0.005;})());
+}
+function applyCommPast(){
+  const j=journal(),r=commRate(j),list=pastCommCandidates(j);if(!list.length){toast('No past trades to update');return;}
+  const tot=list.reduce((s,t)=>s+autoComm(t.lots,j),0),cur=j.currency;
+  if(!confirm(`Take commission off ${list.length} past trade${list.length===1?'':'s'} at ${money(r,cur)} per lot?\n\nTheir P&L goes down by ${money(tot,cur)} in total. Only trades whose P&L still equals the price move are changed; imported trades and P&L you typed yourself are left alone.`))return;
+  list.forEach(t=>{const c=autoComm(t.lots,j);t.commission=c;t.commRate=r;t.pnl=Math.round((t.pnl-c)*100)/100;});
+  persist();renderAll();toast(`Commission taken off ${list.length} trade${list.length===1?'':'s'}`);
+}
+function commSavedLabel(){const o=editingTradeId?journal().trades.find(x=>x.id===editingTradeId):null;return o&&o.commission!=null&&num('tfComm')===o.commission?'Saved with this trade.':'Typed by you.';}
+function commInput(){const el=$('tfComm');commAuto=!el||el.value==='';updateTradePreview();}
 /* A typed P&L that is far from what the prices give, beyond what commission and swap explain. */
 function pnlMismatch(t,c){
   if(pnlAuto||c.val===null||t.pnl===null)return null;
@@ -823,25 +847,28 @@ function pnlMismatch(t,c){
   const flip=Math.sign(t.pnl)!==Math.sign(c.val)&&Math.abs(t.pnl)>=1&&Math.abs(c.val)>=1;
   if(diff<=tol&&!flip)return null;
   const cur=journal().currency;
-  let m=`This P&amp;L doesn't match the trade: entry ${fmtPrice(t.entry)} to exit ${fmtPrice(t.exit)} at ${esc(String(t.lots))} lot gives ${money(c.val,cur,true)}.`;
-  if(c.quote===c.acc){const ex=t.entry+(t.dir==='short'?-1:1)*t.pnl/(t.lots*c.size);if(isFinite(ex)&&ex>0)m+=` A P&amp;L of ${money(t.pnl,cur,true)} would mean an exit near ${fmtPrice(Math.round(ex*100000)/100000)}.`;}
+  let m=`This P&amp;L doesn't match the trade: entry ${fmtPrice(t.entry)} to exit ${fmtPrice(t.exit)} at ${esc(String(t.lots))} lot gives ${money(c.val,cur,true)}${c.comm?' after '+money(c.comm,cur)+' commission':''}.`;
+  if(c.quote===c.acc){const ex=t.entry+(t.dir==='short'?-1:1)*(t.pnl+(c.comm||0))/(t.lots*c.size);if(isFinite(ex)&&ex>0)m+=` A P&amp;L of ${money(t.pnl,cur,true)} would mean an exit near ${fmtPrice(Math.round(ex*100000)/100000)}.`;}
   return m+' Check the exit price, lot size or P&amp;L.';
 }
 function pnlSig(t){return [t.pair,t.dir,t.entry,t.exit,t.lots,t.pnl].join('|');}
+function netCalc(t){const c=calcPnl(t);if(c.val===null)return c;const cm=t.comm||0;return {...c,gross:c.val,comm:cm,val:Math.round((c.val-cm)*100)/100};}
 function pnlInput(){const el=$('tfPnl');pnlAuto=!el||el.value==='';updateTradePreview();}
 function useCalcPnl(){pnlAuto=true;updateTradePreview();}
 function syncAutoPnl(){
   const el=$('tfPnl'),hint=$('tfPnlHint');if(!el)return;
-  const t=readTradeInputs(),c=calcPnl(t),cur=journal().currency;
+  const ce=$('tfComm');if(ce&&commAuto){const a=autoComm(num('tfLots'));ce.value=a===null?'':String(a);}
+  const t=readTradeInputs(),c=netCalc(t),cur=journal().currency;
+  const ch=$('tfCommHint');if(ch){const r=commRate();ch.innerHTML=commAuto?(r>0?`${money(r,cur)} per lot, from Account settings.`:'Set a rate per lot under Account settings to fill this in.'):(r>0?`${commSavedLabel()}<button type="button" onclick="commAuto=true;updateTradePreview()">Use ${money(r,cur)} per lot</button>`:commSavedLabel());}
   if(pnlAuto)el.value=c.val===null?'':String(c.val);
   if(!hint)return;
   if(c.val===null)hint.innerHTML=c.why||'Fills in by itself once you enter entry, exit and lot size.';
-  else if(pnlAuto)hint.innerHTML='Worked out from the price move and lot size, before commission and swap. Type over it to change it.';
+  else if(pnlAuto)hint.innerHTML=c.comm?`Price move ${money(c.gross,cur,true)} minus ${money(c.comm,cur)} commission. Swap isn't included. Type over it to change it.`:'Worked out from the price move and lot size, before commission and swap. Type over it to change it.';
   const mm=pnlMismatch(t,c);hint.classList.toggle('warn',!!mm);
   const btn=$('saveTradeBtn');if(pnlWarnAck&&(!mm||pnlSig(t)!==pnlWarnAck)){pnlWarnAck='';if(!dupWarnAck)resetSaveBtn();}
   if(mm)hint.innerHTML=`${mm}<button type="button" onclick="useCalcPnl()">Use ${money(c.val,cur,true)}</button>`;
   else if(pnlAuto||c.val===null){}
-  else if(t.pnl===null||Math.abs(t.pnl-c.val)>=0.005)hint.innerHTML=`Calculated: ${money(c.val,cur,true)} before commission and swap.<button type="button" onclick="useCalcPnl()">Use this</button>`;
+  else if(t.pnl===null||Math.abs(t.pnl-c.val)>=0.005)hint.innerHTML=`Calculated: ${money(c.val,cur,true)}${c.comm?' after commission, before swap':' before commission and swap'}.<button type="button" onclick="useCalcPnl()">Use this</button>`;
   else hint.innerHTML='Matches the calculated P&amp;L.';
 }
 /* ---- double-entry detection ----
@@ -1067,7 +1094,8 @@ function renderSidebar(){
   $('journalSettings').innerHTML=`
     <div class="sb-field"><label for="sbType">Account type</label><select id="sbType" onchange="updateJournal('type',this.value)">${['Live','Demo','Prop firm','Backtest'].map(t=>`<option ${j.type===t?'selected':''}>${t}</option>`).join('')}</select></div>
     <div class="sb-field"><label for="sbCur">Currency</label><input id="sbCur" class="upper" value="${esc(j.currency)}" maxlength="5" onchange="updateJournal('currency',this.value)"></div>
-    <div class="sb-field"><label for="sbBal">Starting balance</label><input id="sbBal" type="number" step="any" inputmode="decimal" value="${j.startBalance}" onchange="updateJournal('startBalance',this.value)"><div class="sb-note">Used for return %, the equity curve and drawdown.</div></div>`;
+    <div class="sb-field"><label for="sbBal">Starting balance</label><input id="sbBal" type="number" step="any" inputmode="decimal" value="${j.startBalance}" onchange="updateJournal('startBalance',this.value)"><div class="sb-note">Used for return %, the equity curve and drawdown.</div></div>
+    <div class="sb-field"><label for="sbComm">Commission per lot</label><input id="sbComm" type="number" step="any" min="0" inputmode="decimal" value="${commRate(j)||''}" placeholder="e.g. 7" onchange="setCommRate(this.value)"><div class="sb-note">Round turn, in ${esc(j.currency)}. Taken off the P&amp;L the journal works out for new trades. Imports keep the broker's own commission.</div>${(()=>{const n=pastCommCandidates(j).length;return n?`<button class="btn small" style="margin-top:6px" onclick="applyCommPast()">Apply to ${n} past trade${n===1?'':'s'}</button>`:'';})()}</div>`;
   renderSyncInfo();
 }
 function accountBalance(j){return j.startBalance+j.trades.reduce((s,t)=>s+t.pnl,0);}
@@ -1380,7 +1408,7 @@ function closeImage(){$('lightbox').style.display='none';}
 function setDir(d){formDir=d;document.querySelectorAll('#dirSeg button').forEach(b=>{b.className=(b.dataset.d===d?'on '+d:'');});updateTradePreview();}
 function num(id){const el=$(id);if(!el||el.value==='')return null;const v=parseFloat(el.value);return isNaN(v)?null:v;}
 function readTradeInputs(){
-  return {pair:normSymbol($('tfPair').value),dir:formDir,entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),pnl:num('tfPnl'),pips:num('tfPips'),riskAmt:num('tfRisk'),lots:num('tfLots'),maePrice:num('tfMae'),mfePrice:num('tfMfe')};
+  return {pair:normSymbol($('tfPair').value),dir:formDir,entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),pnl:num('tfPnl'),pips:num('tfPips'),riskAmt:num('tfRisk'),lots:num('tfLots'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),comm:num('tfComm')};
 }
 function updateTradePreview(){
   syncAutoPnl();
@@ -1409,7 +1437,8 @@ function renderAddForm(){
   if(editingTradeId&&!t)editingTradeId=null;
   if(t)formDir=t.dir;
   pnlWarnAck='';dupWarnAck='';
-  pnlAuto=!t||t.pnl==null||(()=>{const c=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:t.lots});return c.val!==null&&Math.abs(c.val-t.pnl)<0.005;})();
+  commAuto=!t;
+  pnlAuto=!t||t.pnl==null||(()=>{const c=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:t.lots});return c.val!==null&&Math.abs(c.val-(t.commission||0)-t.pnl)<0.005;})();
   const v=(k,d)=>t&&t[k]!=null?esc(t[k]):(d===undefined?'':d);
   const L=(txt,opt)=>`<label>${txt}${opt?' <span class="opt">(optional)</span>':''}</label>`;
   $('content').innerHTML=`
@@ -1440,7 +1469,8 @@ function renderAddForm(){
       <div class="field"><label for="tfMfe">Best price reached (MFE) <span class="opt">(optional)</span></label><input class="mono" type="number" step="any" inputmode="decimal" id="tfMfe" value="${v('mfePrice')}" oninput="updateTradePreview()"></div>
     </div>
     <div class="sec-label">Result</div>
-    <div class="form-grid g3">
+    <div class="form-grid">
+      <div class="field"><label for="tfComm">Commission in ${esc(j.currency)} <span class="opt">(round turn)</span></label><input class="mono" type="number" step="any" min="0" inputmode="decimal" id="tfComm" value="${v('commission')}" oninput="commInput()"><div class="field-hint" id="tfCommHint"></div></div>
       <div class="field"><label for="tfPnl">Net P&amp;L in ${esc(j.currency)} *</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfPnl" value="${v('pnl')}" placeholder="Fills in from prices and lots" oninput="pnlInput()"><div class="field-hint" id="tfPnlHint" aria-live="polite"></div></div>
       <div class="field"><label for="tfPips">Pips or points <span class="opt">(optional)</span></label><input class="mono" type="number" step="any" inputmode="decimal" id="tfPips" value="${v('pips')}" oninput="updateTradePreview()"></div>
       <div class="field"><label for="tfRisk">Amount risked <span class="opt">(optional)</span></label><input class="mono" type="number" step="any" inputmode="decimal" id="tfRisk" value="${v('riskAmt')}" oninput="updateTradePreview()"></div>
@@ -1468,14 +1498,14 @@ function saveTrade(){
   const j=journal(),msg=m=>{$('tfMsg').textContent=m;};
   const date=$('tfDate').value,pair=normSymbol($('tfPair').value),pnl=num('tfPnl');
   if(!date||!pair||pnl===null){msg('Date, pair and net P&L are required.');return;}
-  {const ti=readTradeInputs(),mm=pnlMismatch(ti,calcPnl(ti)),btn=$('saveTradeBtn');
+  {const ti=readTradeInputs(),mm=pnlMismatch(ti,netCalc(ti)),btn=$('saveTradeBtn');
    if(mm&&pnlSig(ti)!==pnlWarnAck){pnlWarnAck=pnlSig(ti);msg("The P&L doesn't match the prices and lot size (see the note under Net P&L). Fix it, or press Save anyway to keep it.");armSaveBtn();const h=$('tfPnlHint');if(h)h.scrollIntoView({block:'center',behavior:'smooth'});return;}}
   {const ft=formTrade(),d=findDupe(ft,j.trades);
    if(d&&formSig(ft)!==dupWarnAck){dupWarnAck=formSig(ft);msg(`This looks like a trade you already saved (${dupeLabel(d)}). Press Save anyway if it's a separate trade.`);armSaveBtn();const w=$('dupWarn');if(w)w.scrollIntoView({block:'center',behavior:'smooth'});return;}}
   pnlWarnAck='';dupWarnAck='';
   const old=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
   const t={id:old?old.id:uid(),date,time:$('tfTime').value||'',pair,dir:formDir,strategyId:$('tfStrategy').value||null,session:$('tfSession').value,grade:$('tfGrade').value,
-    entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),
+    entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),commission:num('tfComm'),commRate:commAuto&&num('tfComm')!=null?commRate(j):(old&&old.commRate!=null&&num('tfComm')===old.commission?old.commRate:null),
     emotion:$('tfEmotion').value,mistake:$('tfMistake').value,followedPlan:$('tfPlan').value,notes:$('tfNotes').value.trim(),link:$('tfLink').value.trim(),
     imgIds:tradeImgs.filter(id=>images[id]),createdAt:old?old.createdAt:Date.now()};
   if(old)j.trades[j.trades.indexOf(old)]=t;else j.trades.push(t);
