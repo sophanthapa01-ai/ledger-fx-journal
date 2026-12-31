@@ -220,6 +220,12 @@ body.dark .seg button.on{background:var(--card);box-shadow:0 0 0 1px var(--borde
 .bar-track.one-side .h.l.on{justify-content:flex-start}
 .bar-row .bv{font-family:'Geist Mono',monospace;text-align:right;font-size:12.5px;line-height:1.25}
 .bar-row .bn{color:var(--muted-foreground);font-size:11.5px;font-family:'Geist',sans-serif}
+.pip-total{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;padding-bottom:12px;margin-bottom:8px;border-bottom:1px solid var(--border)}
+.pip-total .kl{font-size:12.5px;color:var(--muted-foreground)}
+.pip-total .kv{font-family:'Geist Mono',monospace;font-size:24px;font-weight:600;line-height:1.2}
+.pip-total .ks{font-size:12.5px;color:var(--muted-foreground)}
+.pip-row{grid-template-columns:minmax(110px,190px) 1fr 120px}
+.pip-notes{margin-top:10px;display:grid;gap:4px}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .split .box{border:1px solid var(--border);border-radius:8px;padding:12px 14px}
 .split .box .t{font-size:12.5px;color:var(--muted-foreground)}
@@ -969,6 +975,49 @@ function barsHtml(rows,cur,emptyText){
     const one=!(hasNeg&&hasPos),side=hasNeg&&!hasPos?'l':'r';
     return `<div class="bar-row" title="${esc(r.label)}: ${moneyShort(r.value,cur)} over ${r.n} trade${r.n===1?'':'s'}"><span class="bl">${esc(r.label)}</span><div class="bar-track${one?' one-side':''}"><div class="h l${one&&side==='l'?' on':''}">${neg?`<i style="width:${w}%"></i>`:''}</div><div class="h r${one&&side==='r'?' on':''}">${!neg?`<i style="width:${w}%"></i>`:''}</div></div><span class="bv ${cls(r.value)}">${moneyShort(r.value,cur)}<br><span class="bn">${r.n} trade${r.n===1?'':'s'}</span></span></div>`;}).join('');
 }
+/* ---- pips captured ---- */
+let pipView='pair';
+const PIP_VIEWS=[['pair','Pair'],['week','Week'],['day','Day'],['session','Session']];
+const PIP_LIMIT={week:12,day:31};
+function pipWeekStart(ds){const d=new Date(ds+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-dowIdx(ds));return d.toISOString().slice(0,10);}
+function pipDayLabel(ds,opt){return new Date(ds+'T12:00:00Z').toLocaleDateString('en-US',Object.assign({timeZone:'UTC'},opt));}
+function pipGroups(j,trades,view){
+  const withPips=[],left=[];
+  trades.forEach(t=>{const p=pipInfo(t);if(p&&p.unit==='pips'&&isFinite(p.val))withPips.push({t,p});else left.push(t);});
+  const keyOf={pair:x=>x.t.pair||'—',week:x=>x.t.date?pipWeekStart(x.t.date):'',day:x=>x.t.date||'',session:x=>x.t.session||''}[view];
+  const map={};let unset=0;
+  withPips.forEach(x=>{const k=keyOf(x);if(!k){unset++;return;}const g=map[k]=map[k]||{key:k,pips:0,n:0,wins:0,est:false};g.pips+=x.p.val;g.n++;if(x.p.val>0)g.wins++;if(x.p.est)g.est=true;});
+  let rows=Object.values(map);
+  if(view==='week'||view==='day')rows.sort((a,b)=>b.key.localeCompare(a.key));
+  else if(view==='session')rows.sort((a,b)=>SESSIONS.indexOf(a.key)-SESSIONS.indexOf(b.key));
+  else rows.sort((a,b)=>b.pips-a.pips);
+  const all=rows.length,limit=PIP_LIMIT[view];if(limit&&rows.length>limit)rows=rows.slice(0,limit);
+  rows.forEach(r=>{
+    if(view==='week'){const e=new Date(r.key+'T12:00:00Z');e.setUTCDate(e.getUTCDate()+6);r.label=pipDayLabel(r.key,{month:'short',day:'numeric'})+' – '+pipDayLabel(e.toISOString().slice(0,10),{month:'short',day:'numeric',year:'numeric'});}
+    else if(view==='day')r.label=pipDayLabel(r.key,{weekday:'short',month:'short',day:'numeric',year:'numeric'});
+    else r.label=r.key;
+  });
+  const total=withPips.reduce((s,x)=>s+x.p.val,0);
+  return {rows,all,total,counted:withPips.length,left:left.length,unset,anyEst:withPips.some(x=>x.p.est)};
+}
+function pipsSigned(v){return (v>0?'+':'')+fmt(v,1);}
+function pipBoxHtml(j,trades){
+  const g=pipGroups(j,trades,pipView);
+  if(!g.counted)return '<div class="hint">None of the trades in this period have a pip value. Type the pips on a trade, or give it an entry and exit price on a forex pair or XAUUSD, and it shows up here.</div>';
+  const mx=Math.max(...g.rows.map(r=>Math.abs(r.pips)),0.0001),hasNeg=g.rows.some(r=>r.pips<0),hasPos=g.rows.some(r=>r.pips>0),one=!(hasNeg&&hasPos),side=hasNeg&&!hasPos?'l':'r';
+  const bars=g.rows.map(r=>{const w=(Math.abs(r.pips)/mx*100).toFixed(1),neg=r.pips<0,est=r.est?'<span class="est" title="Includes pips estimated from entry and exit price">~</span>':'';
+    return `<div class="bar-row pip-row" title="${esc(r.label)}: ${pipsSigned(r.pips)} pips over ${plural(r.n,'trade')}"><span class="bl">${esc(r.label)}</span><div class="bar-track${one?' one-side':''}"><div class="h l${one&&side==='l'?' on':''}">${neg?`<i style="width:${w}%"></i>`:''}</div><div class="h r${one&&side==='r'?' on':''}">${!neg?`<i style="width:${w}%"></i>`:''}</div></div><span class="bv ${cls(r.pips)}">${pipsSigned(r.pips)}${est}<br><span class="bn">${plural(r.n,'trade')} · avg ${pipsSigned(r.pips/r.n)}</span></span></div>`;}).join('');
+  const notes=[];
+  if(g.left)notes.push(`${plural(g.left,'trade')} left out because no pip value could be worked out (no pips typed, or no entry and exit, or an instrument other than forex pairs and XAUUSD).`);
+  if(g.unset)notes.push(`${plural(g.unset,'trade')} with pips ${g.unset===1?'has':'have'} no ${pipView==='session'?'session':'date'} set, so they count in the total but not in a row.`);
+  if(g.all>g.rows.length)notes.push(`Showing the latest ${g.rows.length} of ${g.all} ${pipView==='week'?'weeks':'days'}. Pick a shorter period above to see fewer.`);
+  if(g.anyEst)notes.push('~ means some pips were estimated from entry and exit (forex: 0.0001, JPY pairs: 0.01, gold: 0.1).');
+  return `<div class="pip-total"><div><div class="kl">Total pips</div><div class="kv ${cls(g.total)}">${pipsSigned(g.total)}</div></div><div class="ks">${plural(g.counted,'trade')} counted · avg ${pipsSigned(g.total/g.counted)} per trade</div></div>
+  ${g.rows.length?bars:'<div class="hint">No trades in this period have this field set.</div>'}
+  ${notes.length?`<div class="hint pip-notes">${notes.map(n=>`<div>${n}</div>`).join('')}</div>`:''}`;
+}
+function pipSegHtml(){return `<div class="seg print-hide" id="pipSeg" role="tablist" aria-label="Group pips by">${PIP_VIEWS.map(o=>`<button type="button" data-v="${o[0]}" class="${pipView===o[0]?'on':''}" onclick="setPipView('${o[0]}')">${o[1]}</button>`).join('')}</div>`;}
+function setPipView(v){pipView=v;document.querySelectorAll('#pipSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));const el=$('pipBox');if(!el){renderContent();return;}const j=journal();el.innerHTML=pipBoxHtml(j,j.trades.filter(t=>inRange(t,dashRange)));}
 function rHistogram(trades){
   const rs=trades.map(rMultiple).filter(r=>r!==null);
   if(!rs.length)return '<div class="hint">Add an entry, stop loss and exit price (or the amount risked) to your trades to see R-multiples.</div>';
@@ -1072,6 +1121,7 @@ function renderDashboard(){
     const planRows=plan.map(r=>`<div class="kv"><span>${r.key}</span><span><b class="${cls(r.net)}">${money(r.net,cur,true)}</b> <span class="dim">· ${r.n} · ${r.winRate.toFixed(0)}%</span></span></div>`).join('');
     h+=`<div class="grid2">${card('By strategy','Click a row to see its trades.',groupTable(stratRows,cur,'Strategy','strategy'))}${card('By instrument','Ranked by net P&amp;L. Click a row to filter.',groupTable(pairRows,cur,'Pair','pair'))}</div>
     <div class="grid2">${card('By weekday','Net P&amp;L per day of the week.',barsHtml(wdRows,cur))}${card('By session','Uses the Session field on your trades.',barsHtml(sesRows,cur,'Set a session on your trades to see this.'))}</div>
+    ${card('Pips captured','Total pips in this period. Group them by pair, week, day or session.',`<div id="pipBox">${pipBoxHtml(j,trades)}</div>`,pipSegHtml())}
     <div class="grid3">${card('Long vs short','Do you trade one side better?',`<div class="split">${dirBox('Long',longs)}${dirBox('Short',shorts)}</div>`)}
     ${card('R-multiple distribution','How many trades ended at each R.',rHistogram(trades))}
     ${card('Streaks &amp; risk','',`<div class="kv"><span>Longest win streak</span><b>${st.maxWinStreak}</b></div><div class="kv"><span>Longest loss streak</span><b>${st.maxLossStreak}</b></div><div class="kv"><span>Current streak</span><b class="${st.curStreak.type==='win'?'pos':(st.curStreak.type==='loss'?'neg':'')}">${st.curStreak.type?st.curStreak.len+' '+st.curStreak.type+(st.curStreak.len===1?'':(st.curStreak.type==='loss'?'es':'s')):'—'}</b></div><div class="kv"><span>Max drawdown</span><b class="neg">${money(-st.maxDD,cur)}</b></div><div class="kv"><span>Total R</span><b>${st.totalR===null?'—':fmt(st.totalR,1)+'R'}</b></div>`)}</div>
