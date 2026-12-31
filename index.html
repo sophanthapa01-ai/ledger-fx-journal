@@ -153,6 +153,7 @@ input[type=file]::file-selector-button:hover{background:var(--accent)}
 .section-sub{font-size:13px;color:var(--muted-foreground);margin:2px 0 0}
 .hint{font-size:13px;color:var(--muted-foreground)}
 .field-hint{font-size:12px;line-height:1.45;color:var(--muted-foreground)}
+.field-hint.warn{color:var(--neg)}
 .field-hint button{background:none;border:0;padding:0;margin-left:4px;color:var(--foreground);font:inherit;font-weight:500;text-decoration:underline;cursor:pointer}
 .empty{text-align:center;padding:64px 20px;color:var(--muted-foreground)}
 .empty .em-icon{width:44px;height:44px;border-radius:12px;border:1px solid var(--border);display:grid;place-items:center;margin:0 auto 14px;color:var(--foreground)}
@@ -723,7 +724,7 @@ let state=null, images={};
 let activeTab='dashboard', dashRange='all', calMonth='';
 let logFilters=defaultFilters();
 let editingTradeId=null, editingStrategyId=null, editingNoteId=null;
-let tradeImgs=[], stratImgs=[], formDir='long', pnlAuto=true;
+let tradeImgs=[], stratImgs=[], formDir='long', pnlAuto=true, pnlWarnAck='';
 let expanded={};
 let quotaWarned=false;
 
@@ -811,8 +812,20 @@ function calcPnl(t){
   let v=null;
   if(quote===acc)v=raw;else if(base===acc&&t.exit>0)v=raw/t.exit;
   if(v===null)return {val:null,why:`Working out ${esc(p)} in ${esc(acc)} needs the ${esc(quote)}/${esc(acc)} rate, so type the P&L yourself.`};
-  return {val:Math.round(v*100)/100};
+  return {val:Math.round(v*100)/100,size,base,quote,acc};
 }
+/* A typed P&L that is far from what the prices give, beyond what commission and swap explain. */
+function pnlMismatch(t,c){
+  if(pnlAuto||c.val===null||t.pnl===null)return null;
+  const diff=Math.abs(t.pnl-c.val),tol=Math.max(1,0.25*Math.abs(c.val),10*Math.abs(t.lots||0));
+  const flip=Math.sign(t.pnl)!==Math.sign(c.val)&&Math.abs(t.pnl)>=1&&Math.abs(c.val)>=1;
+  if(diff<=tol&&!flip)return null;
+  const cur=journal().currency;
+  let m=`This P&amp;L doesn't match the trade: entry ${fmtPrice(t.entry)} to exit ${fmtPrice(t.exit)} at ${esc(String(t.lots))} lot gives ${money(c.val,cur,true)}.`;
+  if(c.quote===c.acc){const ex=t.entry+(t.dir==='short'?-1:1)*t.pnl/(t.lots*c.size);if(isFinite(ex)&&ex>0)m+=` A P&amp;L of ${money(t.pnl,cur,true)} would mean an exit near ${fmtPrice(Math.round(ex*100000)/100000)}.`;}
+  return m+' Check the exit price, lot size or P&amp;L.';
+}
+function pnlSig(t){return [t.pair,t.dir,t.entry,t.exit,t.lots,t.pnl].join('|');}
 function pnlInput(){const el=$('tfPnl');pnlAuto=!el||el.value==='';updateTradePreview();}
 function useCalcPnl(){pnlAuto=true;updateTradePreview();}
 function syncAutoPnl(){
@@ -822,6 +835,10 @@ function syncAutoPnl(){
   if(!hint)return;
   if(c.val===null)hint.innerHTML=c.why||'Fills in by itself once you enter entry, exit and lot size.';
   else if(pnlAuto)hint.innerHTML='Worked out from the price move and lot size, before commission and swap. Type over it to change it.';
+  const mm=pnlMismatch(t,c);hint.classList.toggle('warn',!!mm);
+  const btn=$('saveTradeBtn');if(pnlWarnAck&&(!mm||pnlSig(t)!==pnlWarnAck)){pnlWarnAck='';if(btn&&btn.dataset.anyway){btn.textContent=btn.dataset.label;delete btn.dataset.anyway;}const mg=$('tfMsg');if(mg)mg.textContent='';}
+  if(mm)hint.innerHTML=`${mm}<button type="button" onclick="useCalcPnl()">Use ${money(c.val,cur,true)}</button>`;
+  else if(pnlAuto||c.val===null){}
   else if(t.pnl===null||Math.abs(t.pnl-c.val)>=0.005)hint.innerHTML=`Calculated: ${money(c.val,cur,true)} before commission and swap.<button type="button" onclick="useCalcPnl()">Use this</button>`;
   else hint.innerHTML='Matches the calculated P&amp;L.';
 }
@@ -1356,6 +1373,7 @@ function renderAddForm(){
   const j=journal();let t=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
   if(editingTradeId&&!t)editingTradeId=null;
   if(t)formDir=t.dir;
+  pnlWarnAck='';
   pnlAuto=!t||t.pnl==null||(()=>{const c=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:t.lots});return c.val!==null&&Math.abs(c.val-t.pnl)<0.005;})();
   const v=(k,d)=>t&&t[k]!=null?esc(t[k]):(d===undefined?'':d);
   const L=(txt,opt)=>`<label>${txt}${opt?' <span class="opt">(optional)</span>':''}</label>`;
@@ -1415,6 +1433,9 @@ function saveTrade(){
   const j=journal(),msg=m=>{$('tfMsg').textContent=m;};
   const date=$('tfDate').value,pair=normSymbol($('tfPair').value),pnl=num('tfPnl');
   if(!date||!pair||pnl===null){msg('Date, pair and net P&L are required.');return;}
+  {const ti=readTradeInputs(),mm=pnlMismatch(ti,calcPnl(ti)),btn=$('saveTradeBtn');
+   if(mm&&pnlSig(ti)!==pnlWarnAck){pnlWarnAck=pnlSig(ti);msg("The P&L doesn't match the prices and lot size (see the note under Net P&L). Fix it, or press Save anyway to keep it.");if(btn){btn.dataset.label=btn.textContent;btn.dataset.anyway='1';btn.textContent='Save anyway';}const h=$('tfPnlHint');if(h)h.scrollIntoView({block:'center',behavior:'smooth'});return;}}
+  pnlWarnAck='';
   const old=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
   const t={id:old?old.id:uid(),date,time:$('tfTime').value||'',pair,dir:formDir,strategyId:$('tfStrategy').value||null,session:$('tfSession').value,grade:$('tfGrade').value,
     entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),
