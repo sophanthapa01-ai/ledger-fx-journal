@@ -235,6 +235,14 @@ body.dark .seg button.on{background:var(--card);box-shadow:0 0 0 1px var(--borde
 .split .box .t{font-size:12.5px;color:var(--muted-foreground)}
 .split .box .v{font-family:'Geist Mono',monospace;font-size:17px;font-weight:600;margin-top:4px}
 .split .box .s{font-size:12px;color:var(--muted-foreground);margin-top:2px}
+.split.s3{grid-template-columns:repeat(3,1fr)}
+.mm-grid{display:grid;grid-template-columns:1.15fr 1fr;gap:16px;margin-top:14px}.mm-grid>*{min-width:0}
+.mm-tables{display:grid;gap:12px}.mm-tables h5{font-size:13px;font-weight:600;margin:0 0 6px}
+.mm-best{font-size:13.5px;margin:12px 0 0}
+tr.mm-top td{font-weight:600;background:var(--muted)}
+.chart .dot-pos{fill:var(--pos);fill-opacity:.75} .chart .dot-neg{fill:var(--neg);fill-opacity:.75}
+@media(max-width:980px){.mm-grid{grid-template-columns:1fr}}
+@media(max-width:600px){.split.s3{grid-template-columns:1fr}}
 .kv{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);font-size:13.5px}
 .kv:last-child{border-bottom:none}
 .kv b{font-family:'Geist Mono',monospace;font-weight:500;text-align:right}
@@ -807,6 +815,84 @@ function plannedRR(t){
   return null;
 }
 
+/* ---- MAE / MFE ----
+   maePrice: the worst price reached while the trade was open (lowest on a buy, highest on a sell).
+   mfePrice: the best price reached (highest on a buy, lowest on a sell).
+   Both are measured from entry, and in R (multiples of the stop distance) when a stop loss is set.
+   They are not table columns: tradeRow() keeps them in the trade's extra JSON, so no database change is needed. */
+function pipSize(p){
+  p=p||'';
+  if(p.length===6&&PNL_CCY.includes(p.slice(0,3))&&PNL_CCY.includes(p.slice(3)))return p.endsWith('JPY')?0.01:0.0001;
+  if(p==='XAUUSD')return 0.1;
+  return null;
+}
+function excursion(t){
+  if(t.entry==null||(t.maePrice==null&&t.mfePrice==null))return null;
+  const s=t.dir==='short'?-1:1,risk=t.sl!=null?Math.abs(t.entry-t.sl):0,move=t.exit!=null?s*(t.exit-t.entry):null;
+  let mae=t.maePrice!=null?Math.max(0,s*(t.entry-t.maePrice)):null,mfe=t.mfePrice!=null?Math.max(0,s*(t.mfePrice-t.entry)):null;
+  // the exit is a price the trade reached too, so MAE / MFE are at least as far as the exit
+  if(move!==null){if(mae!==null&&move<0)mae=Math.max(mae,-move);if(mfe!==null&&move>0)mfe=Math.max(mfe,move);}
+  const R=v=>v!==null&&risk>0?v/risk:null;
+  return {mae,mfe,maeR:R(mae),mfeR:R(mfe)};
+}
+function excursionText(t,which){
+  const x=excursion(t);if(!x)return '—';
+  const v=which==='mae'?x.mae:x.mfe,r=which==='mae'?x.maeR:x.mfeR;if(v===null)return '—';
+  const ps=pipSize(t.pair),dist=ps?fmt(v/ps,1)+' pips':(+v.toPrecision(4))+' pts';
+  return r===null?dist:fmt(r,2)+'R · '+dist;
+}
+const MM_STOPS=[0.5,0.6,0.7,0.8,0.9],MM_TARGETS=[1,1.5,2,2.5,3,4];
+function quantile(arr,q){if(!arr.length)return null;const a=[...arr].sort((x,y)=>x-y),i=(a.length-1)*q,lo=Math.floor(i),hi=Math.ceil(i);return a[lo]+(a[hi]-a[lo])*(i-lo);}
+/* What-if tests. Tighter stop: same money risk, so the position is bigger and every exit is worth r/s new R;
+   a trade whose MAE reached the new stop loses 1R instead. Fixed target: the stop stays put; a trade whose MFE
+   reached the target banks it (MFE is measured while the trade was open, so the target fills before the real exit). */
+function maeMfeStats(trades){
+  const rows=trades.map(t=>{const x=excursion(t),r=rMultiple(t);return x&&r!==null&&(x.maeR!==null||x.mfeR!==null)?{t,r,maeR:x.maeR,mfeR:x.mfeR}:null;}).filter(Boolean);
+  const sum=a=>a.reduce((x,y)=>x+y,0),E=1e-9;
+  const sRows=rows.filter(o=>o.maeR!==null),tRows=rows.filter(o=>o.mfeR!==null);
+  const asTradedS=sum(sRows.map(o=>o.r)),asTradedT=sum(tRows.map(o=>o.r));
+  const stops=MM_STOPS.map(s=>{let net=0,cut=0;sRows.forEach(o=>{if(o.maeR>=s-E){net-=1;if(o.r>0)cut++;}else net+=o.r/s;});return {s,net,cut};});
+  const targets=MM_TARGETS.map(x=>{let net=0,hit=0;tRows.forEach(o=>{if(o.mfeR>=x-E){net+=x;hit++;}else net+=o.r;});return {x,net,hit};});
+  const best=(a,k)=>a.reduce((b,v)=>b===null||v[k]>b[k]?v:b,null);
+  const winS=sRows.filter(o=>o.r>0),winT=tRows.filter(o=>o.r>0),lossT=tRows.filter(o=>o.r<0);
+  const perRs=rows.filter(o=>Math.abs(o.r)>0.05).map(o=>Math.abs(o.t.pnl/o.r));
+  return {n:rows.length,sRows,tRows,asTradedS,asTradedT,stops,targets,bestStop:best(stops,'net'),bestTarget:best(targets,'net'),
+    winHeat80:winS.length>=3?quantile(winS.map(o=>o.maeR),0.8):null,winN:winS.length,
+    lossN:lossT.length,lossUp1:lossT.filter(o=>o.mfeR>=1-E).length,
+    capWinR:winT.length?sum(winT.map(o=>o.r))/winT.length:null,capWinMfe:winT.length?sum(winT.map(o=>o.mfeR))/winT.length:null,
+    perR:perRs.length?quantile(perRs,0.5):0};
+}
+function maeMfeScatter(rows){
+  const W=520,H=250,pl=38,pr=12,pt=12,pb=34;
+  const xMax=Math.max(1.25,Math.min(2,Math.ceil(Math.max(...rows.map(o=>o.maeR))*4)/4)),yMax=Math.max(2,Math.min(6,Math.ceil(Math.max(...rows.map(o=>o.mfeR)))));
+  const X=v=>pl+Math.min(v,xMax)/xMax*(W-pl-pr),Y=v=>H-pb-Math.min(v,yMax)/yMax*(H-pt-pb);
+  let s='';
+  for(let v=0;v<=xMax+1e-9;v+=0.25){const major=Math.abs(v*2-Math.round(v*2))<1e-9;s+=`<line class="grid" x1="${X(v).toFixed(1)}" y1="${pt}" x2="${X(v).toFixed(1)}" y2="${H-pb}" stroke-opacity="${major?1:.45}"/>`+(major?`<text class="axis" x="${X(v).toFixed(1)}" y="${H-pb+15}" text-anchor="middle">${fmt(v,1)}</text>`:'');}
+  for(let v=0;v<=yMax;v++)s+=`<line class="grid" x1="${pl}" y1="${Y(v).toFixed(1)}" x2="${W-pr}" y2="${Y(v).toFixed(1)}"/><text class="axis" x="${pl-6}" y="${(Y(v)+4).toFixed(1)}" text-anchor="end">${v}</text>`;
+  s+=`<line class="base" x1="${X(1).toFixed(1)}" y1="${pt}" x2="${X(1).toFixed(1)}" y2="${H-pb}"/><text class="axis" x="${(X(1)+4).toFixed(1)}" y="${pt+10}">your stop</text>`;
+  s+=`<text class="axis" x="${((W+pl)/2).toFixed(1)}" y="${H-4}" text-anchor="middle">Against you (MAE, R)</text><text class="axis" transform="translate(11 ${((H-pb+pt)/2).toFixed(1)}) rotate(-90)" text-anchor="middle">For you (MFE, R)</text>`;
+  rows.forEach(o=>{const t=o.t;s+=`<circle class="${o.r>0?'dot-pos':'dot-neg'}" cx="${X(o.maeR).toFixed(1)}" cy="${Y(o.mfeR).toFixed(1)}" r="4.5"><title>${esc(t.pair)} ${esc(t.date)}: went ${fmt(o.maeR,2)}R against, ${fmt(o.mfeR,2)}R for, closed at ${fmt(o.r,2)}R</title></circle>`;});
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${s}</svg></div><div class="hint" style="margin-top:6px">Each dot is a trade: green won, red lost. Green dots far left of your stop mean the stop is wider than winners need.</div>`;
+}
+function maeMfeHtml(trades){
+  const m=maeMfeStats(trades);
+  if(m.n<3)return `<div class="hint">When you log or edit a trade, fill in <b>Worst price reached</b> and <b>Best price reached</b> along with the stop loss. Once 3 or more trades have them, this shows how far price runs against and for you, and which stop and target would have paid best.${m.n?` So far ${plural(m.n,'trade')} ${m.n===1?'has':'have'} them.`:''}</div>`;
+  const R=v=>(v>0?'+':'')+fmt(v,1)+'R',box=(t,v,sub)=>`<div class="box"><div class="t">${t}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+  const boxes=[
+    box('Heat on winners',m.winHeat80===null?'—':fmt(m.winHeat80,2)+'R',m.winHeat80===null?'Needs 3 winners with a worst price.':'8 in 10 winners went no further than this against you.'),
+    box('Losers that were 1R up',m.lossN?`${m.lossUp1} of ${m.lossN}`:'—',m.lossN?'were at least 1R in profit before they turned into a loss.':'No losing trades with a best price yet.'),
+    box('Move kept on winners',m.capWinMfe>0?fmt(m.capWinR/m.capWinMfe*100,0)+'%':'—',m.capWinMfe>0?`You closed at ${fmt(m.capWinR,2)}R on average, out of a ${fmt(m.capWinMfe,2)}R run.`:'Needs winners with a best price.')];
+  const stopTop=m.bestStop&&m.bestStop.net>m.asTradedS?m.bestStop.s:null,tgtTop=m.bestTarget&&m.bestTarget.net>m.asTradedT?m.bestTarget.x:null;
+  const stopTable=m.sRows.length?`<div><h5>If your stop had been tighter</h5><div class="table-wrap"><table><thead><tr><th>Stop</th><th class="num">Winners stopped</th><th class="num">Net R</th><th class="num">vs now</th></tr></thead><tbody><tr${stopTop===null?' class="mm-top"':''}><td>As traded (1R)</td><td class="num">—</td><td class="num ${cls(m.asTradedS)}">${R(m.asTradedS)}</td><td class="num">—</td></tr>${m.stops.map(o=>`<tr${o.s===stopTop?' class="mm-top"':''}><td>${fmt(o.s,1)}R</td><td class="num">${o.cut}</td><td class="num ${cls(o.net)}">${R(o.net)}</td><td class="num ${cls(o.net-m.asTradedS)}">${R(o.net-m.asTradedS)}</td></tr>`).join('')}</tbody></table></div><div class="hint" style="margin-top:6px">Same money risk per trade, so a tighter stop means a bigger lot size. Wider stops can't be tested, because what price did after a stop was hit isn't recorded.</div></div>`:'';
+  const tgtTable=m.tRows.length?`<div><h5>If you had used a fixed target</h5><div class="table-wrap"><table><thead><tr><th>Target</th><th class="num">Reached it</th><th class="num">Net R</th><th class="num">vs now</th></tr></thead><tbody><tr${tgtTop===null?' class="mm-top"':''}><td>As traded</td><td class="num">—</td><td class="num ${cls(m.asTradedT)}">${R(m.asTradedT)}</td><td class="num">—</td></tr>${m.targets.map(o=>`<tr${o.x===tgtTop?' class="mm-top"':''}><td>${fmt(o.x,1)}R</td><td class="num">${fmt(o.hit/m.tRows.length*100,0)}%</td><td class="num ${cls(o.net)}">${R(o.net)}</td><td class="num ${cls(o.net-m.asTradedT)}">${R(o.net-m.asTradedT)}</td></tr>`).join('')}</tbody></table></div><div class="hint" style="margin-top:6px">Your stop stays where it was. Trades that never reached the target keep the result they had.</div></div>`:'';
+  const tips=[];
+  if(stopTop!==null)tips.push(`a stop at about <b>${fmt(stopTop,1)}R</b> of your usual distance (${R(m.bestStop.net-m.asTradedS)})`);
+  if(tgtTop!==null)tips.push(`a fixed target at <b>${fmt(tgtTop,1)}R</b> (${R(m.bestTarget.net-m.asTradedT)})`);
+  const best=`<p class="mm-best">${tips.length?`Best tested on these trades: ${tips.join(' and ')}.`:'Your stops and exits already beat every tested alternative on these trades.'}${m.n<20?` <span class="dim">Based on ${plural(m.n,'trade')}, so treat it as a first look.</span>`:''}</p>`;
+  const both=m.sRows.filter(o=>o.mfeR!==null);
+  return `<div class="split s3">${boxes.join('')}</div>${best}<div class="mm-grid"><div>${both.length?maeMfeScatter(both):'<div class="hint">Fill in both the worst and the best price to see trades on the chart.</div>'}</div><div class="mm-tables">${stopTable}${tgtTable}</div></div>`;
+}
+
 /* ---- ranges ---- */
 function rangeStart(range){
   const today=todayStr();
@@ -1177,6 +1263,7 @@ function renderDashboard(){
     <div class="grid3">${card('Long vs short','Do you trade one side better?',`<div class="split">${dirBox('Long',longs)}${dirBox('Short',shorts)}</div>`)}
     ${card('R-multiple distribution','Each trade rounded to the nearest ½R. Losses left of 0R, wins right.',rDistBox(trades))}
     ${card('Streaks &amp; risk','',`<div class="kv"><span>Longest win streak</span><b>${st.maxWinStreak}</b></div><div class="kv"><span>Longest loss streak</span><b>${st.maxLossStreak}</b></div><div class="kv"><span>Current streak</span><b class="${st.curStreak.type==='win'?'pos':(st.curStreak.type==='loss'?'neg':'')}">${st.curStreak.type?st.curStreak.len+' '+st.curStreak.type+(st.curStreak.len===1?'':(st.curStreak.type==='loss'?'es':'s')):'—'}</b></div><div class="kv"><span>Max drawdown</span><b class="neg">${money(-st.maxDD,cur)}</b></div><div class="kv"><span>Total R</span><b>${st.totalR===null?'—':fmt(st.totalR,1)+'R'}</b></div>`)}</div>
+    ${card('Stop &amp; target fit (MAE / MFE)','How far price went against you and for you on each trade, measured in R.',maeMfeHtml(trades))}
     <div class="grid2">${card('Mistakes &amp; discipline','What recorded mistakes cost you, worst first.',`${planRows}${mist.length?`<div style="margin-top:12px">${groupTable(mist,cur,'Mistake')}</div>`:'<div class="hint" style="margin-top:10px">Tag mistakes on your trades to see what they cost.</div>'}`)}${card('Emotions','How you felt going in, and how it turned out.',emo.length?groupTable(emo,cur,'Emotion'):'<div class="hint">Record your emotion on trades to see this.</div>')}</div>`;
   }
   $('content').innerHTML=h;
@@ -1215,7 +1302,7 @@ function closeImage(){$('lightbox').style.display='none';}
 function setDir(d){formDir=d;document.querySelectorAll('#dirSeg button').forEach(b=>{b.className=(b.dataset.d===d?'on '+d:'');});updateTradePreview();}
 function num(id){const el=$(id);if(!el||el.value==='')return null;const v=parseFloat(el.value);return isNaN(v)?null:v;}
 function readTradeInputs(){
-  return {pair:normSymbol($('tfPair').value),dir:formDir,entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),pnl:num('tfPnl'),pips:num('tfPips'),riskAmt:num('tfRisk'),lots:num('tfLots')};
+  return {pair:normSymbol($('tfPair').value),dir:formDir,entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),pnl:num('tfPnl'),pips:num('tfPips'),riskAmt:num('tfRisk'),lots:num('tfLots'),maePrice:num('tfMae'),mfePrice:num('tfMfe')};
 }
 function updateTradePreview(){
   syncAutoPnl();
@@ -1223,7 +1310,18 @@ function updateTradePreview(){
   const t=readTradeInputs(),cur=journal().currency,r=rMultiple({...t,pnl:t.pnl||0}),rr=plannedRR(t),p=pipInfo(t);
   let result='—',c='';if(t.pnl!==null){result=t.pnl>0?'Win':(t.pnl<0?'Loss':'Breakeven');c=cls(t.pnl);}
   const warn=(t.entry!=null&&t.sl!=null&&((t.dir==='long'&&t.sl>=t.entry)||(t.dir==='short'&&t.sl<=t.entry)))?'<div class="pv" style="border-color:var(--neg)"><div class="t">Check</div><div class="v neg" style="font-size:12.5px">Stop loss is on the wrong side of entry</div></div>':'';
-  el.innerHTML=`<div class="pv"><div class="t">Result</div><div class="v ${c}">${result}${t.pnl!==null?' · '+money(t.pnl,cur,true):''}</div></div><div class="pv"><div class="t">R-multiple</div><div class="v ${r===null?'':cls(r)}">${r===null?'—':fmt(r,2)+'R'}</div></div><div class="pv"><div class="t">Planned R:R</div><div class="v">${rr===null?'—':'1 : '+fmt(rr,2)}</div></div><div class="pv"><div class="t">${p?p.unit:'Pips'}</div><div class="v">${pipsText(p)}</div></div>${warn}`;
+  const lg=t.dir!=='short',mx=[];
+  if($('tfMae'))$('tfMae').placeholder=lg?'Lowest price while open':'Highest price while open';
+  if($('tfMfe'))$('tfMfe').placeholder=lg?'Highest price while open':'Lowest price while open';
+  if(t.entry!=null){
+    if(t.maePrice!=null&&(lg?t.maePrice>t.entry:t.maePrice<t.entry))mx.push(`Worst price should be ${lg?'below':'above'} entry on a ${lg?'buy':'sell'}`);
+    if(t.mfePrice!=null&&(lg?t.mfePrice<t.entry:t.mfePrice>t.entry))mx.push(`Best price should be ${lg?'above':'below'} entry on a ${lg?'buy':'sell'}`);
+  }
+  if(t.exit!=null&&t.maePrice!=null&&(lg?t.maePrice>t.exit:t.maePrice<t.exit))mx.push('Worst price is better than your exit');
+  if(t.exit!=null&&t.mfePrice!=null&&(lg?t.mfePrice<t.exit:t.mfePrice>t.exit))mx.push('Best price is worse than your exit');
+  const xbox=(t.maePrice!=null||t.mfePrice!=null)&&t.entry!=null?`<div class="pv"><div class="t">MAE (against)</div><div class="v">${excursionText(t,'mae')}</div></div><div class="pv"><div class="t">MFE (for)</div><div class="v">${excursionText(t,'mfe')}</div></div>`:'';
+  const xwarn=mx.map(w=>`<div class="pv" style="border-color:var(--neg)"><div class="t">Check</div><div class="v neg" style="font-size:12.5px">${w}</div></div>`).join('');
+  el.innerHTML=`<div class="pv"><div class="t">Result</div><div class="v ${c}">${result}${t.pnl!==null?' · '+money(t.pnl,cur,true):''}</div></div><div class="pv"><div class="t">R-multiple</div><div class="v ${r===null?'':cls(r)}">${r===null?'—':fmt(r,2)+'R'}</div></div><div class="pv"><div class="t">Planned R:R</div><div class="v">${rr===null?'—':'1 : '+fmt(rr,2)}</div></div><div class="pv"><div class="t">${p?p.unit:'Pips'}</div><div class="v">${pipsText(p)}</div></div>${xbox}${warn}${xwarn}`;
 }
 function renderAddForm(){
   const j=journal();let t=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
@@ -1253,6 +1351,11 @@ function renderAddForm(){
       <div class="field"><label for="tfTp">Take profit</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfTp" value="${v('tp')}" oninput="updateTradePreview()"></div>
       <div class="field"><label for="tfExit">Exit price</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfExit" value="${v('exit')}" oninput="updateTradePreview()"></div>
       <div class="field"><label for="tfLots">Lot size</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfLots" value="${v('lots')}" oninput="updateTradePreview()"></div>
+    </div>
+    <div class="sec-label">How far price went<small>Read these off the chart once the trade is closed. They show whether your stop and target sit in the right place.</small></div>
+    <div class="form-grid g2">
+      <div class="field"><label for="tfMae">Worst price reached (MAE) <span class="opt">(optional)</span></label><input class="mono" type="number" step="any" inputmode="decimal" id="tfMae" value="${v('maePrice')}" oninput="updateTradePreview()"></div>
+      <div class="field"><label for="tfMfe">Best price reached (MFE) <span class="opt">(optional)</span></label><input class="mono" type="number" step="any" inputmode="decimal" id="tfMfe" value="${v('mfePrice')}" oninput="updateTradePreview()"></div>
     </div>
     <div class="sec-label">Result</div>
     <div class="form-grid g3">
@@ -1285,7 +1388,7 @@ function saveTrade(){
   if(!date||!pair||pnl===null){msg('Date, pair and net P&L are required.');return;}
   const old=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
   const t={id:old?old.id:uid(),date,time:$('tfTime').value||'',pair,dir:formDir,strategyId:$('tfStrategy').value||null,session:$('tfSession').value,grade:$('tfGrade').value,
-    entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),
+    entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),
     emotion:$('tfEmotion').value,mistake:$('tfMistake').value,followedPlan:$('tfPlan').value,notes:$('tfNotes').value.trim(),link:$('tfLink').value.trim(),
     imgIds:tradeImgs.filter(id=>images[id]),createdAt:old?old.createdAt:Date.now()};
   if(old)j.trades[j.trades.indexOf(old)]=t;else j.trades.push(t);
@@ -1321,7 +1424,7 @@ function filteredLog(j){
 function detailRow(j,t){
   const imgs=(t.imgIds||[]).filter(id=>images[id]).map(id=>`<div class="thumb" onclick="openImage('${id}')"><img src="${esc(images[id])}" alt="" loading="lazy"></div>`).join('');
   const rr=plannedRR(t),safeLink=/^https?:\/\//i.test(t.link||'')?t.link:'';
-  return `<tr class="detail"><td colspan="12"><div class="detail-grid"><div><h5>Notes</h5><p>${t.notes?esc(t.notes):'<span class="dim">No notes.</span>'}</p>${t.link?`<h5>Chart</h5><p>${safeLink?`<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">${esc(t.link)}</a>`:esc(t.link)}</p>`:''}${imgs?`<div class="thumbs">${imgs}</div>`:''}</div><div><h5>Plan &amp; discipline</h5><p>Strategy: ${esc(stratName(j,t.strategyId))}<br>Stop loss: ${fmtPrice(t.sl)} · Take profit: ${fmtPrice(t.tp)} · Planned R:R: ${rr===null?'—':'1 : '+fmt(rr,2)}<br>Lots: ${t.lots==null?'—':fmt(t.lots,2)} · Risked: ${t.riskAmt==null?'—':money(t.riskAmt,j.currency)} · Session: ${esc(t.session||'—')}<br>Emotion: ${esc(t.emotion||'—')} · Mistake: ${esc(t.mistake||'—')}<br>Followed plan: ${t.followedPlan==='yes'?'Yes':(t.followedPlan==='no'?'No':'—')}${t.grade?' · Grade: '+esc(t.grade):''}</p></div></div></td></tr>`;
+  return `<tr class="detail"><td colspan="12"><div class="detail-grid"><div><h5>Notes</h5><p>${t.notes?esc(t.notes):'<span class="dim">No notes.</span>'}</p>${t.link?`<h5>Chart</h5><p>${safeLink?`<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">${esc(t.link)}</a>`:esc(t.link)}</p>`:''}${imgs?`<div class="thumbs">${imgs}</div>`:''}</div><div><h5>Plan &amp; discipline</h5><p>Strategy: ${esc(stratName(j,t.strategyId))}<br>Stop loss: ${fmtPrice(t.sl)} · Take profit: ${fmtPrice(t.tp)} · Planned R:R: ${rr===null?'—':'1 : '+fmt(rr,2)}${t.maePrice!=null||t.mfePrice!=null?`<br>Went against: ${excursionText(t,'mae')}${t.maePrice!=null?' (worst '+fmtPrice(t.maePrice)+')':''} · Went for: ${excursionText(t,'mfe')}${t.mfePrice!=null?' (best '+fmtPrice(t.mfePrice)+')':''}`:''}<br>Lots: ${t.lots==null?'—':fmt(t.lots,2)} · Risked: ${t.riskAmt==null?'—':money(t.riskAmt,j.currency)} · Session: ${esc(t.session||'—')}<br>Emotion: ${esc(t.emotion||'—')} · Mistake: ${esc(t.mistake||'—')}<br>Followed plan: ${t.followedPlan==='yes'?'Yes':(t.followedPlan==='no'?'No':'—')}${t.grade?' · Grade: '+esc(t.grade):''}</p></div></div></td></tr>`;
 }
 function logTableHtml(j){
   const cur=j.currency,arr=filteredLog(j);
@@ -1672,6 +1775,12 @@ function analyzeTrades(j,trades,base){
   // 6g. reliance on a few big days
   const dayNet=Object.entries(byDay).map(([d,a])=>[d,a.reduce((x,t)=>x+t.pnl,0)]).sort((a,b)=>b[1]-a[1]);
   if(st.net>0&&dayNet.length>=10&&dayNet[0][1]>st.net*0.5)F.push({sev:'info',w:dayNet[0][1]*.2,title:`One day made ${fmt(dayNet[0][1]/st.net*100,0)}% of your profit`,detail:`${dayNet[0][0]} brought in ${m(dayNet[0][1])} of the ${m(st.net)} total.`,fix:'Judge your edge without that day too. If the rest is flat, work on the everyday trades before sizing up.'});
+  // 6h. stop and target placement from MAE / MFE
+  const mm=maeMfeStats(trades),mmMin=Math.max(10,MIN),mR=v=>fmt(v,1)+'R';
+  if(mm.sRows.length>=mmMin&&mm.bestStop){const b=mm.bestStop,gain=b.net-mm.asTradedS;
+    if(gain>Math.max(1,mm.sRows.length*0.05))F.push({sev:'info',w:gain*mm.perR,title:`A tighter stop would have paid: about ${mR(b.s)} instead of your full stop`,detail:`${mm.winHeat80!==null?`8 in 10 of your winners went no more than ${fmt(mm.winHeat80,2)}R against you. `:''}On ${plural(mm.sRows.length,'trade')} with a worst price recorded, a stop at ${Math.round(b.s*100)}% of your usual distance, with the same money at risk, gives ${mR(gain)} more and stops out ${plural(b.cut,'winner')}.`,fix:`Test stops at about ${Math.round(b.s*100)}% of your usual distance and raise the lot size so the money risked stays the same. Check again after 20 more trades.`});}
+  if(mm.tRows.length>=mmMin&&mm.bestTarget){const b=mm.bestTarget,gain=b.net-mm.asTradedT;
+    if(gain>Math.max(1,mm.tRows.length*0.05))F.push({sev:'info',w:gain*mm.perR,title:`A fixed ${mR(b.x)} target would have paid more`,detail:`${b.hit} of ${plural(mm.tRows.length,'trade')} with a best price recorded reached ${mR(b.x)}. Taking profit there gives ${mR(gain)} more than how you closed them.${mm.lossUp1?` ${plural(mm.lossUp1,'loser')} ${mm.lossUp1===1?'was':'were'} 1R in profit before turning round.`:''}`,fix:`Set the take profit at ${mR(b.x)} on these setups and leave it there.`});}
   // 7. data quality
   const noR=trades.filter(t=>rMultiple(t)===null).length,noS=trades.filter(t=>!t.strategyId).length;
   if(noR/st.n>0.3)F.push({sev:'info',w:0,title:`${fmt(noR/st.n*100,0)}% of trades have no stop or risk recorded`,detail:'Without them the report cannot measure R-multiples or check if stops were respected.',fix:'Fill in the stop loss (or the amount risked) on every trade. Imported trades can be edited in the trade log.'});
@@ -1811,7 +1920,7 @@ function loadDemo(){
   const names=Object.keys(P);const sessionOf=h=>h<7?'Asia':(h<12?'London':(h<16?'London/NY overlap':'New York'));
   const emotions=['Calm / focused','Calm / focused','Calm / focused','Confident','Anxious','FOMO','Bored'],badMist=['Moved stop loss','Closed too early','Chased entry','Overtraded','No clear setup'];
   const notes=['Clean setup, waited for confirmation.','Entered a bit early, price came back to my level.','Followed the plan exactly.','News spike caught me out.','Good patience — let it run to target.','Skipped the checklist and paid for it.'];
-  const today=todayStr();
+  const today=todayStr();let seed2=777;const rnd2=()=>{seed2=(seed2*1664525+1013904223)%4294967296;return seed2/4294967296;};
   for(let d=-110;d<=0;d++){
     const ds=addDays(today,d);if(dowIdx(ds)>=5)continue;if(rnd()>0.72)continue;
     const count=1+Math.floor(rnd()*3);
@@ -1822,8 +1931,9 @@ function loadDemo(){
       if(win)r=0.7+rnd()*1.6;else r=rnd()<.7?-1:-(0.4+rnd()*.5);
       const exit=+(entry+sgn*r*slD).toFixed(dec),tp=+(entry+sgn*slD*(1.5+Math.floor(rnd()*3)*.75)).toFixed(dec),hr=7+Math.floor(rnd()*13);
       const bad=!win&&rnd()<.5,pnl=Math.round((r*100-2.4)*100)/100;
+      const maeR=win?rnd2()*rnd2()*0.85:(r<=-1?1:-r+rnd2()*.15),mfeR=win?r+rnd2()*rnd2()*1.8:rnd2()*rnd2()*1.6;
       j.trades.push({id:uid(),date:ds,time:pad2(hr)+':'+pad2(Math.floor(rnd()*60)),pair,dir,strategyId:strat.id,session:sessionOf(hr),grade:['A+','A','A','B','B','C'][Math.floor(rnd()*6)],
-        entry,sl,tp,exit,lots:+(0.1+Math.floor(rnd()*4)*.1).toFixed(2),pnl,pips:null,riskAmt:100,emotion:bad?['FOMO','Revenge','Anxious'][Math.floor(rnd()*3)]:emotions[Math.floor(rnd()*emotions.length)],
+        entry,sl,tp,exit,maePrice:+(entry-sgn*maeR*slD).toFixed(dec),mfePrice:+(entry+sgn*mfeR*slD).toFixed(dec),lots:+(0.1+Math.floor(rnd()*4)*.1).toFixed(2),pnl,pips:null,riskAmt:100,emotion:bad?['FOMO','Revenge','Anxious'][Math.floor(rnd()*3)]:emotions[Math.floor(rnd()*emotions.length)],
         mistake:bad?badMist[Math.floor(rnd()*badMist.length)]:'None',followedPlan:bad?'no':'yes',notes:notes[Math.floor(rnd()*notes.length)],link:'',imgIds:[],createdAt:Date.now()+k});
     }
   }
