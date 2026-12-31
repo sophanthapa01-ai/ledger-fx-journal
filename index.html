@@ -152,6 +152,8 @@ input[type=file]::file-selector-button:hover{background:var(--accent)}
 .section-title{font-size:16px;font-weight:600;margin:0;letter-spacing:-.01em}
 .section-sub{font-size:13px;color:var(--muted-foreground);margin:2px 0 0}
 .hint{font-size:13px;color:var(--muted-foreground)}
+.field-hint{font-size:12px;line-height:1.45;color:var(--muted-foreground)}
+.field-hint button{background:none;border:0;padding:0;margin-left:4px;color:var(--foreground);font:inherit;font-weight:500;text-decoration:underline;cursor:pointer}
 .empty{text-align:center;padding:64px 20px;color:var(--muted-foreground)}
 .empty .em-icon{width:44px;height:44px;border-radius:12px;border:1px solid var(--border);display:grid;place-items:center;margin:0 auto 14px;color:var(--foreground)}
 .empty h2{font-size:17px;font-weight:600;color:var(--foreground);margin:0 0 6px;letter-spacing:-.01em}
@@ -679,7 +681,7 @@ let state=null, images={};
 let activeTab='dashboard', dashRange='all', calMonth='';
 let logFilters=defaultFilters();
 let editingTradeId=null, editingStrategyId=null, editingNoteId=null;
-let tradeImgs=[], stratImgs=[], formDir='long';
+let tradeImgs=[], stratImgs=[], formDir='long', pnlAuto=true;
 let expanded={};
 let quotaWarned=false;
 
@@ -751,6 +753,35 @@ function rMultiple(t){
   }
   if(t.riskAmt>0)return t.pnl/t.riskAmt;
   return null;
+}
+/* Gross P&L from price move x lot size x contract size, converted to the journal currency
+   when the pair allows it (quote = account currency, or base = account currency via the exit price). */
+const PNL_CCY=['USD','EUR','GBP','JPY','CHF','CAD','AUD','NZD','MXN','ZAR','TRY','SGD','NOK','SEK','HKD','CNH','PLN'];
+const PNL_CONTRACT={XAUUSD:100,XAUEUR:100,XAGUSD:5000};
+function calcPnl(t){
+  if(t.entry==null||t.exit==null||!t.lots)return {val:null,why:''};
+  const p=t.pair||'',acc=String(journal().currency||'USD').toUpperCase();
+  let base,quote,size;
+  if(PNL_CONTRACT[p]){base=p.slice(0,3);quote=p.slice(3);size=PNL_CONTRACT[p];}
+  else if(p.length===6&&PNL_CCY.includes(p.slice(0,3))&&PNL_CCY.includes(p.slice(3))){base=p.slice(0,3);quote=p.slice(3);size=100000;}
+  else return {val:null,why:`Auto P&L works for forex pairs, gold and silver. Contract sizes for ${p?esc(p):'this instrument'} differ by broker, so type the P&L yourself.`};
+  const raw=(t.exit-t.entry)*(t.dir==='short'?-1:1)*t.lots*size;
+  let v=null;
+  if(quote===acc)v=raw;else if(base===acc&&t.exit>0)v=raw/t.exit;
+  if(v===null)return {val:null,why:`Working out ${esc(p)} in ${esc(acc)} needs the ${esc(quote)}/${esc(acc)} rate, so type the P&L yourself.`};
+  return {val:Math.round(v*100)/100};
+}
+function pnlInput(){const el=$('tfPnl');pnlAuto=!el||el.value==='';updateTradePreview();}
+function useCalcPnl(){pnlAuto=true;updateTradePreview();}
+function syncAutoPnl(){
+  const el=$('tfPnl'),hint=$('tfPnlHint');if(!el)return;
+  const t=readTradeInputs(),c=calcPnl(t),cur=journal().currency;
+  if(pnlAuto)el.value=c.val===null?'':String(c.val);
+  if(!hint)return;
+  if(c.val===null)hint.innerHTML=c.why||'Fills in by itself once you enter entry, exit and lot size.';
+  else if(pnlAuto)hint.innerHTML='Worked out from the price move and lot size, before commission and swap. Type over it to change it.';
+  else if(t.pnl===null||Math.abs(t.pnl-c.val)>=0.005)hint.innerHTML=`Calculated: ${money(c.val,cur,true)} before commission and swap.<button type="button" onclick="useCalcPnl()">Use this</button>`;
+  else hint.innerHTML='Matches the calculated P&amp;L.';
 }
 function pipInfo(t){
   if(t.pips!=null)return {val:t.pips,unit:'pips',est:false};
@@ -1082,9 +1113,10 @@ function closeImage(){$('lightbox').style.display='none';}
 function setDir(d){formDir=d;document.querySelectorAll('#dirSeg button').forEach(b=>{b.className=(b.dataset.d===d?'on '+d:'');});updateTradePreview();}
 function num(id){const el=$(id);if(!el||el.value==='')return null;const v=parseFloat(el.value);return isNaN(v)?null:v;}
 function readTradeInputs(){
-  return {pair:normSymbol($('tfPair').value),dir:formDir,entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),pnl:num('tfPnl'),pips:num('tfPips'),riskAmt:num('tfRisk')};
+  return {pair:normSymbol($('tfPair').value),dir:formDir,entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),pnl:num('tfPnl'),pips:num('tfPips'),riskAmt:num('tfRisk'),lots:num('tfLots')};
 }
 function updateTradePreview(){
+  syncAutoPnl();
   const el=$('tradePreview');if(!el)return;
   const t=readTradeInputs(),cur=journal().currency,r=rMultiple({...t,pnl:t.pnl||0}),rr=plannedRR(t),p=pipInfo(t);
   let result='—',c='';if(t.pnl!==null){result=t.pnl>0?'Win':(t.pnl<0?'Loss':'Breakeven');c=cls(t.pnl);}
@@ -1095,6 +1127,7 @@ function renderAddForm(){
   const j=journal();let t=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
   if(editingTradeId&&!t)editingTradeId=null;
   if(t)formDir=t.dir;
+  pnlAuto=!t||t.pnl==null||(()=>{const c=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:t.lots});return c.val!==null&&Math.abs(c.val-t.pnl)<0.005;})();
   const v=(k,d)=>t&&t[k]!=null?esc(t[k]):(d===undefined?'':d);
   const L=(txt,opt)=>`<label>${txt}${opt?' <span class="opt">(optional)</span>':''}</label>`;
   $('content').innerHTML=`
@@ -1105,7 +1138,7 @@ function renderAddForm(){
     <div class="form-grid">
       <div class="field"><label for="tfDate">Date</label><input type="date" id="tfDate" value="${v('date',todayStr())}"></div>
       <div class="field"><label for="tfTime">Entry time <span class="opt">(optional)</span></label><input type="time" id="tfTime" value="${v('time')}"></div>
-      <div class="field"><label for="tfPair">Pair or instrument</label><input id="tfPair" class="upper" list="pairList" autocomplete="off" autocapitalize="characters" placeholder="e.g. EURUSD, XAUUSD" value="${v('pair')}" oninput="updateTradePreview()"></div>
+      <div class="field"><label for="tfPair">Pair or instrument</label><input id="tfPair" class="upper" list="pairList" autocomplete="off" autocapitalize="characters" placeholder="e.g. XAUUSD, EURUSD" value="${v('pair','XAUUSD')}" oninput="updateTradePreview()"></div>
       <div class="field"><label>Direction</label><div class="seg dir-seg" id="dirSeg"><button type="button" data-d="long" class="${formDir==='long'?'on long':''}" onclick="setDir('long')">Long / Buy</button><button type="button" data-d="short" class="${formDir==='short'?'on short':''}" onclick="setDir('short')">Short / Sell</button></div></div>
       <div class="field"><label for="tfStrategy">Strategy</label><select id="tfStrategy"><option value="">None</option>${j.strategies.map(s=>`<option value="${s.id}" ${t&&t.strategyId===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
       <div class="field"><label for="tfSession">Session</label><select id="tfSession">${opts(SESSIONS,t?t.session:'','Not set')}</select></div>
@@ -1117,11 +1150,11 @@ function renderAddForm(){
       <div class="field"><label for="tfSl">Stop loss</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfSl" value="${v('sl')}" oninput="updateTradePreview()"></div>
       <div class="field"><label for="tfTp">Take profit</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfTp" value="${v('tp')}" oninput="updateTradePreview()"></div>
       <div class="field"><label for="tfExit">Exit price</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfExit" value="${v('exit')}" oninput="updateTradePreview()"></div>
-      <div class="field"><label for="tfLots">Lot size</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfLots" value="${v('lots')}"></div>
+      <div class="field"><label for="tfLots">Lot size</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfLots" value="${v('lots')}" oninput="updateTradePreview()"></div>
     </div>
     <div class="sec-label">Result</div>
     <div class="form-grid g3">
-      <div class="field"><label for="tfPnl">Net P&amp;L in ${esc(j.currency)} *</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfPnl" value="${v('pnl')}" placeholder="After commission and swap" oninput="updateTradePreview()"></div>
+      <div class="field"><label for="tfPnl">Net P&amp;L in ${esc(j.currency)} *</label><input class="mono" type="number" step="any" inputmode="decimal" id="tfPnl" value="${v('pnl')}" placeholder="Fills in from prices and lots" oninput="pnlInput()"><div class="field-hint" id="tfPnlHint" aria-live="polite"></div></div>
       <div class="field"><label for="tfPips">Pips or points <span class="opt">(optional)</span></label><input class="mono" type="number" step="any" inputmode="decimal" id="tfPips" value="${v('pips')}" oninput="updateTradePreview()"></div>
       <div class="field"><label for="tfRisk">Amount risked <span class="opt">(optional)</span></label><input class="mono" type="number" step="any" inputmode="decimal" id="tfRisk" value="${v('riskAmt')}" oninput="updateTradePreview()"></div>
     </div>
