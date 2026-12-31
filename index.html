@@ -1532,7 +1532,7 @@ function saveTrade(){
   pnlWarnAck='';dupWarnAck='';
   const old=editingTradeId?j.trades.find(x=>x.id===editingTradeId):null;
   const t={id:old?old.id:uid(),date,time:$('tfTime').value||'',pair,dir:formDir,strategyId:$('tfStrategy').value||null,session:$('tfSession').value,grade:$('tfGrade').value,
-    entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),commission:num('tfComm')??0,commRate:commAuto&&num('tfComm')!=null?commRate(j):(old&&old.commRate!=null&&num('tfComm')===old.commission?old.commRate:null),
+    entry:num('tfEntry'),sl:num('tfSl'),tp:num('tfTp'),exit:num('tfExit'),lots:num('tfLots'),pnl,pips:num('tfPips'),riskAmt:num('tfRisk'),maePrice:num('tfMae'),mfePrice:num('tfMfe'),commission:num('tfComm')??(old&&old.commission==null&&!old.commUndone?null:0),commRate:commAuto&&num('tfComm')!=null?commRate(j):(old&&old.commRate!=null&&num('tfComm')===old.commission?old.commRate:null),
     emotion:$('tfEmotion').value,mistake:$('tfMistake').value,followedPlan:$('tfPlan').value,notes:$('tfNotes').value.trim(),link:$('tfLink').value.trim(),
     imgIds:tradeImgs.filter(id=>images[id]),createdAt:old?old.createdAt:Date.now()};
   if(old)j.trades[j.trades.indexOf(old)]=t;else j.trades.push(t);
