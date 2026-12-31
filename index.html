@@ -1371,6 +1371,24 @@ function rrCardHtml(trades){
   rows+=`<div class="kv"><span>Trades with an R value</span><b>${s.rN} of ${s.n}</b></div>`;
   return `<div class="split s3"><div class="box"><div class="t">Planned R:R</div><div class="v">${ratio(s.planned)}</div><div class="s">${pSub}</div></div><div class="box"><div class="t">Realised R:R</div><div class="v">${ratio(s.realised)}</div><div class="s">${rSub}</div></div>${beBox}</div><div style="margin-top:10px">${rows}</div>`;
 }
+function rrReportHtml(trades){
+  const s=rrStats(trades),ratio=v=>v===null?'—':'1 : '+fmt(v,2);
+  const cell=(t,v,sub,c)=>`<div><div class="t">${t}</div><div class="v ${c||''}">${v}</div><div class="s">${sub}</div></div>`;
+  const ok=s.beWin!==null&&s.winRate>=s.beWin;
+  return `<div><h2>Risk to reward <small>in R, multiples of your risk</small></h2><div class="rp-kpis">${
+    cell('Planned R:R',ratio(s.planned),s.plannedN?`target ÷ stop · ${s.plannedN} of ${s.n} trades`:'No trades with stop and target')}${
+    cell('Realised R:R',ratio(s.realised),s.realised!==null?`avg win ${fmt(s.avgWinR,2)}R · avg loss ${fmt(s.avgLossR,2)}R`:'Needs a win and a loss with R')}${
+    cell('Break-even win rate',s.beWin===null?'—':fmt(s.beWin,0)+'%',s.beWin===null?'From realised R:R':`You win <b class="${ok?'pos':'neg'}">${fmt(s.winRate,0)}%</b>`)}${
+    cell('Winners reach',s.capturedN?fmt(s.captured*100,0)+'%':'—',s.capturedN?`of target · ${s.under} of ${s.plannedN} planned below 1 : 1.5`:'Needs winners with a target')}</div></div>`;
+}
+function rrSnapshotText(trades){
+  const s=rrStats(trades);if(s.planned===null&&s.realised===null)return '';
+  const parts=[];
+  if(s.planned!==null)parts.push(`planned 1 : ${fmt(s.planned,2)} (${s.plannedN} trades)`);
+  if(s.realised!==null)parts.push(`realised 1 : ${fmt(s.realised,2)}`);
+  if(s.beWin!==null)parts.push(`break-even win rate ${fmt(s.beWin,0)}% (you win ${fmt(s.winRate,0)}%)`);
+  return `Risk to reward: ${parts.join(' · ')}\n`;
+}
 function card(title,sub,body,extra){return `<section class="card"><div class="card-h"><div><h3>${title}</h3>${sub?`<p>${sub}</p>`:''}</div>${extra||''}</div><div class="card-b">${body}</div></section>`;}
 const RANGES=[['all','All time'],['week','Week'],['month','Month'],['30d','30 days'],['90d','90 days'],['year','Year']];
 function renderDashboard(){
@@ -1683,6 +1701,7 @@ function insertSnapshot(){
   const tr=j.trades.filter(t=>inRange(t,range)),prior=j.trades.filter(t=>!inRange(t,range)).reduce((s,t)=>s+t.pnl,0),st=computeStats(tr,j.startBalance+prior);
   let txt=`Snapshot — ${j.name} (${label}, as of ${todayStr()})\nTrades: ${st.n} (${st.wins}W / ${st.losses}L / ${st.be}BE) · Win rate ${st.winRate.toFixed(1)}%\nNet P&L: ${money(st.net,cur,true)} (${fmt(st.returnPct,2)}%) · Profit factor ${pfText(st.pf)} · Expectancy ${money(st.expectancy,cur,true)}\n`;
   if(st.avgR!==null)txt+=`Average R: ${fmt(st.avgR,2)}R · Total ${fmt(st.totalR,1)}R\n`;
+  txt+=rrSnapshotText(tr);
   txt+=`Max drawdown: ${money(-st.maxDD,cur)} (${fmt(st.maxDDPct,1)}%)\n`;
   if(st.best)txt+=`Best: ${st.best.pair} ${money(st.best.pnl,cur,true)} · Worst: ${st.worst.pair} ${money(st.worst.pnl,cur,true)}\n`;
   const sr=groupStats(tr,t=>stratName(j,t.strategyId));if(sr.length)txt+='\nBy strategy:\n'+sr.map(r=>`  ${r.key}: ${r.n} trades, ${r.winRate.toFixed(0)}% win, ${money(r.net,cur,true)}`).join('\n')+'\n';
@@ -2407,6 +2426,7 @@ function reportSections(j,range){
   if(findings.length){for(let i=0;i<findings.length;i+=3)secs.push(`${i?'':'<h2 style="margin:4px 0 0">Findings and fixes <small>most expensive first</small></h2>'}<div>${findings.slice(i,i+3).map(findingHtml).join('')}</div>`);}
   const metricsRows=[['Average win',money(st.avgWin,cur)],['Average loss',money(st.avgLoss,cur)],['Payoff ratio',st.payoff===null?'—':fmt(st.payoff,2)],['Average R',st.avgR===null?'—':fmt(st.avgR,2)+'R'],['Best trade',st.best?money(st.best.pnl,cur,true)+' · '+esc(st.best.pair):'—'],['Worst trade',st.worst?money(st.worst.pnl,cur,true)+' · '+esc(st.worst.pair):'—'],['Longest win streak',st.maxWinStreak],['Longest loss streak',st.maxLossStreak]];
   secs.push(`<div class="rp-two"><div><h2>Key numbers</h2>${metricsRows.map(r=>`<div class="kv"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div><div><h2>R-multiples</h2>${rHistogram(trades)}</div></div>`);
+  secs.push(rrReportHtml(trades));
   const tb=(rows,l)=>groupTable(rows,cur,l).replace(/ hide-sm/g,'');
   secs.push(`<div class="rp-two"><div><h2>By strategy</h2>${tb(groupStats(trades,t=>stratName(j,t.strategyId)).slice(0,10),'Strategy')}</div><div><h2>By instrument</h2>${tb(groupStats(trades,t=>t.pair).slice(0,10),'Pair')}</div></div>`);
   const wd=groupStats(trades,t=>WEEKDAYS[dowIdx(t.date)]),wdRows=WEEKDAYS.map(d=>wd.find(r=>r.key===d)).filter(Boolean).map(r=>({label:r.key,value:r.net,n:r.n}));
