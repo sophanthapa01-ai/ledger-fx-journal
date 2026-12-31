@@ -1341,6 +1341,36 @@ function groupTable(rows,cur,label,drillField){
   if(!rows.length)return '<div class="hint">No data yet.</div>';
   return `<div class="table-wrap"><table><thead><tr><th>${label}</th><th class="num">Trades</th><th class="num">Win %</th><th class="num">Net P&amp;L</th><th class="num hide-sm">PF</th><th class="num hide-sm col-avgr">Avg R</th></tr></thead><tbody>${rows.map(r=>`<tr${drillField?` class="click" data-f="${drillField}" data-v="${esc(r.key)}" onclick="drill(this)" title="Show these trades"`:''}><td class="sym">${esc(r.key)}</td><td class="num">${r.n}</td><td class="num">${r.winRate.toFixed(0)}%</td><td class="num ${cls(r.net)}">${money(r.net,cur,true)}</td><td class="num hide-sm">${pfText(r.pf)}</td><td class="num hide-sm col-avgr">${r.avgR===null?'—':fmt(r.avgR,2)}</td></tr>`).join('')}</tbody></table></div>`;
 }
+/* Risk to reward: planned (target ÷ stop from entry, stop loss, take profit) and realised
+   (average winning R ÷ average losing R, from rMultiple()), with the win rate the realised ratio needs to break even. */
+function rrStats(trades){
+  const planned=trades.map(plannedRR).filter(v=>v!==null&&isFinite(v));
+  const rs=trades.map(t=>({t,r:rMultiple(t)})).filter(x=>x.r!==null&&isFinite(x.r));
+  const wins=rs.filter(x=>x.t.pnl>0&&x.r>0),losses=rs.filter(x=>x.t.pnl<0&&x.r<0);
+  const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+  const avgWinR=avg(wins.map(x=>x.r)),avgLossR=avg(losses.map(x=>x.r));
+  const realised=avgWinR!==null&&avgLossR!==null&&avgLossR<0?avgWinR/Math.abs(avgLossR):null;
+  const decided=wins.length+losses.length;
+  const captured=wins.map(x=>{const p=plannedRR(x.t);return p&&p>0?x.r/p:null;}).filter(v=>v!==null&&isFinite(v));
+  const under=planned.filter(v=>v<1.5).length;
+  return {n:trades.length,plannedN:planned.length,planned:avg(planned),rN:rs.length,wins:wins.length,losses:losses.length,avgWinR,avgLossR,realised,
+    beWin:realised===null?null:100/(1+realised),winRate:decided?wins.length/decided*100:null,captured:avg(captured),capturedN:captured.length,under};
+}
+function rrCardHtml(trades){
+  const s=rrStats(trades),ratio=v=>v===null?'—':'1 : '+fmt(v,2);
+  const pSub=s.plannedN?`average target ÷ stop · ${s.plannedN} of ${s.n} trades`:'Add a stop loss and take profit to your trades to see this';
+  const rSub=s.realised!==null?`avg win ${fmt(s.avgWinR,2)}R · avg loss ${fmt(s.avgLossR,2)}R`:(s.rN?'Needs at least one win and one loss with a stop or risk amount':'Add a stop loss or risk amount to your trades to see this');
+  let beBox;
+  if(s.beWin===null)beBox=`<div class="box"><div class="t">Win rate to break even</div><div class="v">—</div><div class="s">Comes from your realised R:R</div></div>`;
+  else{const ok=s.winRate>=s.beWin;beBox=`<div class="box"><div class="t">Win rate to break even</div><div class="v">${fmt(s.beWin,0)}%</div><div class="s">You win <b class="${ok?'pos':'neg'}">${fmt(s.winRate,0)}%</b> of these trades</div></div>`;}
+  const gap=s.planned!==null&&s.realised!==null?s.realised-s.planned:null;
+  let rows='';
+  if(gap!==null)rows+=`<div class="kv"><span>Realised vs planned</span><b class="${cls(gap)}">${gap>=0?'+':''}${fmt(gap,2)}R</b></div>`;
+  if(s.capturedN)rows+=`<div class="kv"><span>Winners closed at, on average</span><b>${fmt(s.captured*100,0)}% of target</b></div>`;
+  if(s.plannedN)rows+=`<div class="kv"><span>Trades planned below 1 : 1.5</span><b>${s.under} of ${s.plannedN}</b></div>`;
+  rows+=`<div class="kv"><span>Trades with an R value</span><b>${s.rN} of ${s.n}</b></div>`;
+  return `<div class="split s3"><div class="box"><div class="t">Planned R:R</div><div class="v">${ratio(s.planned)}</div><div class="s">${pSub}</div></div><div class="box"><div class="t">Realised R:R</div><div class="v">${ratio(s.realised)}</div><div class="s">${rSub}</div></div>${beBox}</div><div style="margin-top:10px">${rows}</div>`;
+}
 function card(title,sub,body,extra){return `<section class="card"><div class="card-h"><div><h3>${title}</h3>${sub?`<p>${sub}</p>`:''}</div>${extra||''}</div><div class="card-b">${body}</div></section>`;}
 const RANGES=[['all','All time'],['week','Week'],['month','Month'],['30d','30 days'],['90d','90 days'],['year','Year']];
 function renderDashboard(){
@@ -1371,7 +1401,8 @@ function renderDashboard(){
       ${metric('Best trade',st.best?money(st.best.pnl,cur,true):'—',st.best?esc(st.best.pair)+' · '+esc(st.best.date):'','pos')}
       ${metric('Worst trade',st.worst?money(st.worst.pnl,cur,true):'—',st.worst?esc(st.worst.pair)+' · '+esc(st.worst.date):'',st.worst&&st.worst.pnl<0?'neg':'')}
       ${metric('Account balance',money(accountBalance(j),cur),'all time')}
-    </div>`;
+    </div>
+    ${card('Risk to reward','What you aim for on each trade, and what you actually get, in R (multiples of your risk).',rrCardHtml(trades))}`;
     eqCtx={eq:st.eq,start:base,cur};
   }
   h+=card('Trade calendar','Daily P&amp;L. Click a day to see its trades.',`<div id="calBox">${calendarHtml(j,cur)}</div>`);
