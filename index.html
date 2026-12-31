@@ -1992,19 +1992,24 @@ async function handleShotFiles(files){
     shotStatus('<span class="spin"></span>Loading the text reader. The first time this downloads a few MB, after that it is quick.');
     await loadScript(OCR_JS,()=>window.Tesseract);
     worker=await Tesseract.createWorker('eng',1,{logger:m=>{if(m&&m.status==='recognizing text'&&worker&&worker._pass===1)shotStatus(`<span class="spin"></span>Reading ${esc(worker._name)}… ${Math.round((m.progress||0)*100)}%`);}});
-    let added=0,again=0,bad=0;
+    let added=0,again=0,inJ=0,bad=0;
     for(const f of files){
       let pic;
       try{pic=await shotLoadImage(f);}catch(e){bad++;continue;}
       worker._name=files.length>1?`screenshot ${files.indexOf(f)+1} of ${files.length}`:'the screenshot';
       const r=await shotRead(worker,pic.img);
       shotPics.push(pic.url);
-      const have=new Set((shotList||[]).map(shotSig));
       shotList=shotList||[];
-      r.forEach(t=>{if(have.has(shotSig(t))){again++;return;}have.add(shotSig(t));shotList.push(t);added++;});
+      // one entry per trade: drop rows already in the journal, and repeats within this screenshot or earlier ones in the list
+      const jt=journal().trades;
+      r.forEach(t=>{t._id='shot'+(++shotSeq);
+        if(shotFindDupe(t,jt)){inJ++;return;}
+        if(shotFindDupe(t,shotList.map(x=>shotAsTrade(x,false)))){again++;return;}
+        shotList.push(t);added++;});
     }
     shotMarkDupes();
-    let note=added?`Found ${added} trade${added===1?'':'s'}${again?` (${again} already in this list)`:''}.`:'I could not find any trades in that picture. Make sure the rows with pair, side, prices and P&amp;L are in view and not cut off, then try again.';
+    const skipped=[inJ?`${inJ} ${inJ===1?'trade is':'trades are'} already in your journal`:'',again?`${again} ${again===1?'row was a repeat':'rows were repeats'} of a trade already read`:''].filter(Boolean).join(' and ');
+    let note=added?`Found ${added} new trade${added===1?'':'s'}.${skipped?` Left out: ${skipped}.`:''}`:(skipped?`Nothing new to import: ${skipped}.`:'I could not find any trades in that picture. Make sure the rows with pair, side, prices and P&amp;L are in view and not cut off, then try again.');
     if(bad)note+=` ${bad} file${bad===1?'':'s'} could not be opened as an image; save ${bad===1?'it':'them'} as PNG or JPG and try again.`;
     shotStatus(note);
     renderShotPreview();
@@ -2044,19 +2049,28 @@ async function shotRead(worker,img){
   }
   return shotDrafts(lay,colorOf);
 }
-function shotSig(t){return [t.date,t.time,t.pair,t.dir,t.lots,t.pnl].join('|');}
+let shotSeq=0;
+/* a screenshot row as a trade, dated by close time or (useOpen) by open time, so it can be compared with sameTrade() */
+function shotAsTrade(t,useOpen){const o=useOpen&&t.openTime;return {id:t._id,pair:t.pair,dir:t.dir,date:o?o.date:t.date,time:useOpen?(o?o.time:''):(t.time||''),lots:t.lots,entry:t.entry,exit:t.exit,pnl:t.pnl,notes:t.ticket?'Ticket '+t.ticket:''};}
+/* same rule as the trade log's double-entry check. A hand-entered trade may carry the open date, the entry time or
+   no time at all, so the row is tried dated by close and by open, and once with the times left out. */
+function shotFindDupe(t,trades){
+  if(!t.pair||!t.dir)return null;
+  const a=shotAsTrade(t,false),b=t.openTime&&!t.edited?shotAsTrade(t,true):null;
+  const bare=x=>({...x,time:''});
+  return trades.find(x=>x.id!==t._id&&(sameTrade(bare(a),bare(x))||(b&&sameTrade(bare(b),bare(x)))))||null;
+}
 function shotMarkDupes(){
-  if(!shotList)return;const j=journal(),have=new Set(j.trades.map(shotSig));
-  shotList.forEach(t=>{
-    const byTicket=t.ticket&&j.trades.some(x=>String(x.notes||'').includes('Ticket '+t.ticket)&&x.pnl===t.pnl&&x.exit===t.exit);
-    const d=have.has(shotSig(t))||byTicket;
+  if(!shotList)return;const j=journal();
+  shotList.forEach((t,i)=>{
+    const d=!!(shotFindDupe(t,j.trades)||shotFindDupe(t,shotList.slice(0,i).map(x=>shotAsTrade(x,false))));
     if(d&&!t.dup)t.on=false;else if(t.on===undefined)t.on=!/^Needs/.test(shotNote({...t,dup:false}).txt);
     t.dup=d;
   });
 }
 const SHOT_WHY={unsure:'Hard to read, please check',guessed:'Worked out from prices and P&L',calc:'Worked out from the other values',fixed:'Corrected using the prices and lot size',sign:'Sign corrected using the prices',mismatch:'Does not match the prices and lot size'};
 function shotNote(t){
-  if(t.dup)return {c:'muted',txt:'Already in your journal'};
+  if(t.dup)return {c:'muted',txt:'Already in your journal or in this list, so it will not be imported'};
   const miss=[];if(!t.date)miss.push('date');if(!t.pair)miss.push('pair');if(!t.dir)miss.push('side');if(t.pnl==null||isNaN(t.pnl))miss.push('P&L');
   if(miss.length)return {c:'neg',txt:'Needs '+miss.join(', ')};
   const fees=(t.commission||0)+(t.swap||0),c=calcPnl({pair:t.pair,dir:t.dir,entry:t.entry,exit:t.exit,lots:t.lots}).val,cur=journal().currency;
@@ -2077,7 +2091,7 @@ function renderShotPreview(){
   if(!shotList||!shotList.length){el.innerHTML=shotList?`<div class="form-actions"><button class="btn" onclick="cancelShot()">Close</button></div>`:'';return;}
   const inp=(t,i,k,type,extra)=>{const v=t[k]==null||(typeof t[k]==='number'&&isNaN(t[k]))?'':t[k],f=t.flags[k];return `<input id="shot${i}_${k}" ${type==='num'?'type="number" step="any" inputmode="decimal"':`type="${type}"`} class=""${f&&f!=='calc'&&f!=='guessed'?'warn':''}${f==='calc'||f==='guessed'?' soft':''}${extra||''}" value="${esc(v)}" ${f?`title="${esc(SHOT_WHY[f]||'')}"`:''} onchange="shotEdit(${i},'${k}',this.value,this)">`;};
   const rows=shotList.map((t,i)=>{return `<tr id="shotRow${i}" class="${t.on?'':'off'}">
-    <td><input type="checkbox" id="shotOn${i}" ${t.on?'checked':''} onchange="shotToggle(${i},this.checked)" aria-label="Import this row"></td>
+    <td><input type="checkbox" id="shotOn${i}" ${t.on?'checked':''} ${t.dup?'disabled':''} onchange="shotToggle(${i},this.checked)" aria-label="Import this row"></td>
     <td>${inp(t,i,'date','date')}</td><td>${inp(t,i,'time','time')}</td><td>${inp(t,i,'pair','text',' upper')}</td>
     <td><select class="${t.flags.dir==='guessed'?'soft':''}${t.dir?'':' warn'}" onchange="shotEdit(${i},'dir',this.value,this)"><option value="" ${t.dir?'':'selected'}>—</option><option value="long" ${t.dir==='long'?'selected':''}>Buy</option><option value="short" ${t.dir==='short'?'selected':''}>Sell</option></select></td>
     <td>${inp(t,i,'lots','num')}</td><td>${inp(t,i,'entry','num')}</td><td>${inp(t,i,'exit','num')}</td><td>${inp(t,i,'pnl','num')}</td>
@@ -2096,31 +2110,32 @@ function shotCounts(){
 }
 function shotRefresh(i){
   const t=shotList[i],tr=$('shotRow'+i),cb=$('shotOn'+i),n=$('shotNote'+i);
-  if(tr)tr.className=t.on?'':'off';if(cb)cb.checked=!!t.on;if(n)n.innerHTML=shotNoteHtml(t,i);
+  if(tr)tr.className=t.on?'':'off';if(cb){cb.checked=!!t.on;cb.disabled=!!t.dup;}if(n)n.innerHTML=shotNoteHtml(t,i);
   const p=$('shot'+i+'_pnl');if(p&&document.activeElement!==p)p.value=t.pnl==null?'':t.pnl;
   shotCounts();
 }
 function shotZoom(src){$('lightboxImg').src=src;$('lightbox').style.display='flex';}
-function shotToggle(i,on){const t=shotList&&shotList[i];if(!t)return;t.on=on;shotRefresh(i);}
+function shotToggle(i,on){const t=shotList&&shotList[i];if(!t)return;t.on=on&&!t.dup;shotRefresh(i);}
 function shotEdit(i,k,v,el){
   const t=shotList&&shotList[i];if(!t)return;
   if(['lots','entry','exit','pnl'].includes(k)){const n=v===''?null:parseFloat(v);t[k]=n==null||isNaN(n)?null:n;}
   else if(k==='pair')t.pair=normSymbol(v);else t[k]=v;
+  if(k==='date'||k==='time')t.edited=true;
   delete t.flags[k];delete t.was[k];if(k==='pnl'){delete t.was.pnl;}
   if(el){el.classList.remove('warn','soft');if(k==='pair')el.value=t.pair;}
   const p=$('shot'+i+'_pnl');if(k==='pnl'&&p){p.classList.remove('warn','soft');}
-  const was=t.dup;t.dup=false;shotMarkDupes();if(was&&!t.dup)t.on=true;shotRefresh(i);
+  const was=shotList.map(x=>x.dup);shotMarkDupes();shotList.forEach((x,n)=>{if(was[n]&&!x.dup)x.on=true;shotRefresh(n);});
 }
 function doShotImport(){
   if(!shotList)return;
-  const j=journal(),have=new Set(j.trades.map(shotSig)),pick=shotList.filter(t=>t.on);
+  const j=journal(),pick=shotList.filter(t=>t.on&&!t.dup);
   const bad=pick.filter(t=>shotNote(t).c==='neg'&&/^Needs/.test(shotNote(t).txt));
   if(bad.length){$('shotMsg').textContent=`${bad.length} ticked row${bad.length===1?' is':'s are'} missing a date, pair, side or P&L. Fill ${bad.length===1?'it':'them'} in or untick ${bad.length===1?'it':'them'}.`;return;}
   let added=0,dup=0;
   pick.forEach(t=>{
     const tr={id:uid(),date:t.date,time:t.time||'',pair:t.pair,dir:t.dir,strategyId:null,session:'',grade:'',entry:t.entry==null?null:t.entry,sl:t.sl==null?null:t.sl,tp:t.tp==null?null:t.tp,exit:t.exit==null?null:t.exit,lots:t.lots==null?null:t.lots,
       pnl:Math.round(t.pnl*100)/100,pips:null,riskAmt:null,emotion:'',mistake:'',followedPlan:'',notes:t.ticket?'Ticket '+t.ticket:'',link:'',imgIds:[],createdAt:Date.now(),source:'import'};
-    if(have.has(shotSig(tr))){dup++;return;}have.add(shotSig(tr));j.trades.push(tr);added++;
+    if(shotFindDupe(t,j.trades)){dup++;return;}j.trades.push(tr);added++;
   });
   cancelShot();persist();activeTab='log';logFilters=defaultFilters();renderAll();
   toast(`Imported ${added} trade${added===1?'':'s'}${dup?` · ${dup} duplicate${dup===1?'':'s'} skipped`:''}`);

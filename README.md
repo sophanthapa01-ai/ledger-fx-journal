@@ -34,7 +34,8 @@ On **Add trade**, open **Import broker history** and paste a screenshot of your 
 
 - Rows are matched to the column headings in the picture (Ticket, Open/Close time, Open/Close price, Side or Type, Symbol, Volume, Profit, Commission, Swap). If no headings are in view, each line is read by its shape, which is less reliable.
 - Every row is checked against itself: for forex pairs, gold and silver the journal works out the P&L from the prices and lot size. A dropped decimal point or digit is corrected that way, a missing lot size is worked out from the P&L, and anything that still does not match is highlighted.
-- You get an editable table to fix values and untick rows before anything is saved. Trades already in the journal are unticked. The ticket number goes into the trade's notes.
+- You get an editable table to fix values and untick rows before anything is saved. The ticket number goes into the trade's notes.
+- Each trade is imported once. Rows that match a trade already in the journal (imported or typed by hand, using the same rule as the trade log's double-entry check, dated by open or close time) are left out, and so are repeats inside one screenshot or across screenshots pasted together. Rows with the same ticket but a different close price and P&L are kept as separate trades (partial closes); a different ticket number always means a different trade.
 - Losses shown in red without a minus sign are read as negative.
 
 ## Notes
